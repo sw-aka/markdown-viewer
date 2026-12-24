@@ -6,7 +6,7 @@
 
 GitHub-style previews. A self-saving scratch pad. A little more room for your ideas.
 
-**macOS 26+** · **SwiftUI** · **Liquid Glass**
+**[Download](#download)** · **macOS 26+** · **SwiftUI** · **Liquid Glass**
 
 </div>
 
@@ -15,6 +15,32 @@ GitHub-style previews. A self-saving scratch pad. A little more room for your id
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-overview.png">
   <img alt="Markdown Viewer on the macOS desktop, with Markdown source on the left and a live preview on the right." src="docs/screenshots/light-overview.png">
 </picture>
+
+## Download
+
+**[Download the latest release](https://github.com/sw-aka/markdown-viewer/releases/latest)** and choose the file ending in `-stable.zip`. It runs on Apple silicon and Intel Macs with **macOS 26 or later**.
+
+1. Open the ZIP to unpack it. Safari does this for you, so you may find **Markdown Viewer** in Downloads already.
+2. Drag **Markdown Viewer** into your **Applications** folder.
+3. Open it. macOS says **“Markdown Viewer” Not Opened**, because the app is not notarized by Apple. Click **Done**, not Move to Trash.
+4. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to Markdown Viewer. Confirm with your password or Touch ID.
+
+You do this once. The app opens with its Scratch Pad, ready to type, and [updates itself](#updates) from then on.
+
+<details>
+<summary><strong>Verify your download</strong></summary>
+
+Releases after 0.1.6 come with a `.sha256` file. Download it next to the ZIP and run this in that folder:
+
+```sh
+shasum -a 256 -c MarkdownViewer-*.zip.sha256
+```
+
+Safari removes the ZIP after unpacking it. To keep it, use another browser or turn off **Safari → Settings → General → Open “safe” files after downloading**. GitHub also shows the SHA-256 of every file on the release page.
+
+Releases are built from this repository by [GitHub Actions](.github/workflows/build.yml). Updates are signed, and the app installs only those that match the key built into it.
+
+</details>
 
 ## Write, preview, keep going
 
@@ -26,6 +52,8 @@ Switch between **Side by Side**, **Source**, and **Preview**. Your editor, undo 
 - **More than text.** Mermaid diagrams, mathematical notation, GeoJSON and TopoJSON maps, and ASCII STL models.
 - **Made for macOS.** Light and dark appearance, native file windows, and a Liquid Glass view selector.
 - **Comfortable with local files.** Images and links resolve relative to the Markdown document.
+
+<img alt="Typing a short travel plan in Markdown while the preview follows, then zooming into its Mermaid flowchart and expanding it." src="docs/screenshots/live-preview.webp">
 
 Opening a file replaces an empty Scratch Pad window. A scratch pad containing text stays open.
 
@@ -42,14 +70,6 @@ Mermaid diagrams render directly in the preview. Hover to reveal the controls, p
 
 </details>
 
-## License
-
-Copyright (c) 2026 sw-aka.
-
-Markdown Viewer is free software licensed under the **GNU Affero General Public License, version 3 only** (`AGPL-3.0-only`). You may redistribute and modify it under those terms. It is distributed without any warranty, including the implied warranties of merchantability or fitness for a particular purpose. See [LICENSE](LICENSE) for the complete terms.
-
-Third-party components retain their respective licenses.
-
 ## A few useful shortcuts
 
 | Action | Shortcut |
@@ -58,6 +78,7 @@ Third-party components retain their respective licenses.
 | Side by Side | ⌘1 |
 | Source | ⌘2 |
 | Preview | ⌘3 |
+| New document | ⌘N |
 | Open a file | ⌘O |
 | Close an expanded diagram | Escape |
 
@@ -69,9 +90,26 @@ For a tour of the supported Markdown features, choose **Help → Markdown Featur
 
 Choose **Stable** or **Development** in **Settings → Updates**. The app checks on launch by default; you can turn that off and choose **Markdown Viewer → Check for Updates…** in the menu bar to check manually. The toolbar update control stays hidden when no update is available.
 
-When an update is available, choose **Download Update**. Download progress appears in the popover and around the toolbar icon while you keep writing. After verification, **Ready to install** appears. Keep working until you choose **Install and Restart**. The app then saves your current session, installs the update, and restores your windows and unsaved text.
+When an update is available, choose **Download Update**. Download progress appears in the popover and around the toolbar icon while you keep writing. After verification, **Ready to install** appears. Keep working until you choose **Install and Restart**. The app then saves your current session, installs the update, and restores your windows and unsaved text. If you quit first, the update is installed as the app closes.
 
 See [Releasing](RELEASING.md) for the branch flow, signing setup, and distribution details.
+
+## Privacy
+
+There is no account, no analytics and no tracking. Your documents stay on your Mac. The app connects to the internet only for:
+
+- **Updates.** It asks GitHub for new releases, on launch unless you turn that off, and downloads one when you ask.
+- **Maps.** A document with a GeoJSON or TopoJSON map loads map tiles from Esri.
+- **Remote images and media.** Those a document refers to load from their own server, which can then see that the document was opened.
+
+## Uninstall
+
+Quit the app and move **Markdown Viewer** from Applications to the Trash. Your documents stay where you saved them. To remove the Scratch Pad and settings as well, save anything you want to keep and run:
+
+```sh
+rm -r "$HOME/Library/Application Support/Markdown Viewer"
+defaults delete com.alldeploy.MarkdownViewer
+```
 
 ## Build and run
 
@@ -126,3 +164,11 @@ xcodegen generate
 See [`DEVELOPMENT.md`](DEVELOPMENT.md) for the project layout and development notes.
 
 </details>
+
+## License
+
+Copyright (c) 2026 sw-aka.
+
+Markdown Viewer is free software licensed under the **GNU Affero General Public License, version 3 only** (`AGPL-3.0-only`). You may redistribute and modify it under those terms. It is distributed without any warranty, including the implied warranties of merchantability or fitness for a particular purpose. See [LICENSE](LICENSE) for the complete terms.
+
+Third-party components keep their own licenses, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and included in the app.

@@ -55,6 +55,12 @@ body.mdv-empty .mdv-placeholder {
   color: inherit;
 }
 
+/* github.com sizes everything this way. Without it, the minimum height of a
+   code block with a copy button makes short blocks too tall. */
+.markdown-body pre {
+  box-sizing: border-box;
+}
+
 /* Copy button shown on hover, like GitHub. */
 .markdown-body .highlight,
 .markdown-body .snippet-clipboard-content {

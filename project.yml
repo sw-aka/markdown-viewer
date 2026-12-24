@@ -33,6 +33,8 @@ targets:
       - path: MarkdownViewer/Sources
       - path: LICENSE
         buildPhase: resources
+      - path: THIRD-PARTY-NOTICES.txt
+        buildPhase: resources
       - path: MarkdownViewer/Resources/Renderer
         type: folder
         buildPhase: resources

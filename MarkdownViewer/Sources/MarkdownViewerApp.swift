@@ -43,6 +43,8 @@ struct MarkdownViewerApp: App {
             DocumentContentView(text: file.$document.text, fileURL: file.fileURL)
         }
         .defaultSize(width: 1280, height: 820)
+        // SwiftUI gives ⌘N only to the first scene, which is the scratch pad.
+        .keyboardShortcut("n", modifiers: .command)
         .commands {
             ViewModeCommands()
             UpdateCommands()

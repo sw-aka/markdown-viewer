@@ -50,7 +50,7 @@ def notes(meta, subjects, previous, checksum):
     if not lines:
         lines = ['Maintenance release without changes to the application itself.', '']
     lines += [
-        f'New installation: download {meta["archive"]} below and follow {repository}#download',
+        f'New installation: download {meta["archive"]} below and follow {repository}/blob/{meta["tag"]}/README.md#download',
         '',
         'Already installed: choose Markdown Viewer > Check for Updates… in the app.',
         '',

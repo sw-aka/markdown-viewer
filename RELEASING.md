@@ -11,7 +11,7 @@ The public distribution repository is [`sw-aka/markdown-viewer`](https://github.
 - Pull requests validate changes without publishing or receiving the signing secret.
 - The workflow never merges branches. Require pull requests and restrict direct pushes to `main` in repository rules if you want GitHub to enforce promotion reviews.
 
-The initial public checkout contains only `dev`. Create and promote to `main` when you are ready for the first Stable release, then make `main` the default branch on GitHub. There is no automatic promotion.
+`main` is the default branch, so visitors see its README. There is no automatic promotion.
 
 ## Versions
 
@@ -36,7 +36,7 @@ The build archive is kept for 30 days, which is also how long a release can wait
 
 ## Release notes
 
-`scripts/release-notes.py` lists the `feat`, `fix` and `perf` commits since the previous release: Stable releases since the last Stable one, Development releases since the last release of either kind. Commit subjects therefore appear in the notes and in the app's update window, so write them for the people who use the app. Commits with the scopes `build`, `ci`, `deps`, `release` and `test` are left out.
+`scripts/release-notes.py` lists the `feat`, `fix` and `perf` commits since the previous release: Stable releases since the last Stable one, Development releases since the last release in the history of `dev`. Commit subjects therefore appear in the notes and in the app's update window, so write them for the people who use the app. Commits with the scopes `build`, `ci`, `deps`, `release` and `test` are left out.
 
 ## One-time GitHub setup
 

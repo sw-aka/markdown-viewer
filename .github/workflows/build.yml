@@ -34,7 +34,7 @@ jobs:
           -configuration Debug -derivedDataPath build/DerivedData build
 
   # Builds the application without any secret. The signing job below runs on its
-  # own machine and never runs the compiler or a dependency's build scripts.
+  # own machine. It never compiles the application or runs a dependency's scripts.
   build:
     needs: validate
     if: github.repository == 'sw-aka/markdown-viewer' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')

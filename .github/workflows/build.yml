@@ -10,13 +10,10 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   validate:
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -28,7 +25,7 @@ jobs:
           cache-dependency-path: renderer/package-lock.json
       - run: npm ci && npm test && npm run build
         working-directory: renderer
-      - run: git diff --exit-code -- MarkdownViewer/Resources/Renderer
+      - run: git diff --exit-code -- MarkdownViewer/Resources/Renderer THIRD-PARTY-NOTICES.txt
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
       - run: scripts/test-swift.sh
       - run: scripts/bootstrap-sparkle.sh
@@ -36,13 +33,15 @@ jobs:
           xcodebuild -project MarkdownViewer.xcodeproj -scheme MarkdownViewer
           -configuration Debug -derivedDataPath build/DerivedData build
 
-  release:
+  # Builds the application without any secret. The signing job below runs on its
+  # own machine and never runs the compiler or a dependency's build scripts.
+  build:
     needs: validate
     if: github.repository == 'sw-aka/markdown-viewer' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
-    environment: release
     runs-on: macos-26
-    permissions:
-      contents: write
+    timeout-minutes: 45
+    outputs:
+      channel: ${{ steps.channel.outputs.name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -57,27 +56,60 @@ jobs:
           else
             echo 'name=development' >> "$GITHUB_OUTPUT"
           fi
-      - name: Require update signing key
+      - name: Build release
         env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
-            echo '::error::Configure SPARKLE_PRIVATE_KEY in the release environment before publishing.'
-            exit 1
-          fi
-      - name: Build and sign release
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           RELEASE_CHANNEL: ${{ steps.channel.outputs.name }}
         run: scripts/build-release.sh "$RELEASE_CHANNEL" "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: MarkdownViewer-${{ steps.channel.outputs.name }}-${{ github.run_number }}
+          name: unsigned-release
+          path: build/release/*.zip
+          if-no-files-found: error
+          # The release job may wait this long for approval.
+          retention-days: 30
+
+  # Releases waiting for approval do not hold up each other. Approve the newest:
+  # publish-release.py refuses one that is older than what is already published.
+  release:
+    needs: build
+    environment: release
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # Release notes list the commits since the previous release tag.
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: unsigned-release
+          path: build/release
+      - name: Import the signing certificate, if one is configured
+        env:
+          MARKDOWN_VIEWER_SIGNING_P12_BASE64: ${{ secrets.MARKDOWN_VIEWER_SIGNING_P12_BASE64 }}
+          MARKDOWN_VIEWER_SIGNING_P12_PASSWORD: ${{ secrets.MARKDOWN_VIEWER_SIGNING_P12_PASSWORD }}
+        run: scripts/import-signing-certificate.sh
+      - name: Sign release
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          RELEASE_CHANNEL: ${{ needs.build.outputs.channel }}
+        run: scripts/sign-release.sh "$RELEASE_CHANNEL" "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: MarkdownViewer-${{ needs.build.outputs.channel }}-${{ github.run_number }}
           path: |
             build/release/*.zip
+            build/release/*.sha256
             build/release/appcast.xml
+            build/release/notes.md
           if-no-files-found: error
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/publish-release.py
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/markdown-viewer-signing.keychain-db" 2>/dev/null || true

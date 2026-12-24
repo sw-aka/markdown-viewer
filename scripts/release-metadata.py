@@ -26,9 +26,11 @@ def metadata(series, number, channel, repository):
                 download=f'https://github.com/{repository}/releases/download/{tag}/{archive}')
 
 
-def appcast(meta, signature, size):
+def appcast(meta, signature, size, minimum_system):
     if not re.fullmatch(r'[A-Za-z0-9+/]{86}==', signature):
         raise ValueError('A valid Ed25519 signature is required.')
+    if not re.fullmatch(r'\d+(\.\d+){1,2}', minimum_system):
+        raise ValueError('The minimum macOS version must come from the built application.')
     rss = ET.Element('rss', version='2.0')
     channel = ET.SubElement(rss, 'channel')
     ET.SubElement(channel, 'title').text = 'Markdown Viewer'
@@ -36,7 +38,7 @@ def appcast(meta, signature, size):
     ET.SubElement(item, 'title').text = f'{meta["channel"].title()} {meta["version"]}'
     ET.SubElement(item, f'{{{SPARKLE}}}version').text = meta['version']
     ET.SubElement(item, f'{{{SPARKLE}}}shortVersionString').text = meta['version']
-    ET.SubElement(item, f'{{{SPARKLE}}}minimumSystemVersion').text = '26.0'
+    ET.SubElement(item, f'{{{SPARKLE}}}minimumSystemVersion').text = minimum_system
     ET.SubElement(item, 'enclosure', url=meta['download'], length=str(size),
                   type='application/octet-stream', attrib={f'{{{SPARKLE}}}edSignature': signature})
     return ET.tostring(rss, encoding='utf-8', xml_declaration=True)
@@ -50,13 +52,14 @@ def main():
     parser.add_argument('--repository', required=True)
     parser.add_argument('--signature-file', type=pathlib.Path)
     parser.add_argument('--archive', type=pathlib.Path)
+    parser.add_argument('--minimum-system', default='')
     parser.add_argument('--output', type=pathlib.Path, required=True)
     args = parser.parse_args()
     meta = metadata(args.series, args.number, args.channel, args.repository)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / 'release.json').write_text(json.dumps(meta, indent=2) + '\n')
     if args.signature_file and args.archive:
-        (args.output / 'appcast.xml').write_bytes(appcast(meta, args.signature_file.read_text().strip(), args.archive.stat().st_size))
+        (args.output / 'appcast.xml').write_bytes(appcast(meta, args.signature_file.read_text().strip(), args.archive.stat().st_size, args.minimum_system))
     print(json.dumps(meta))
 
 

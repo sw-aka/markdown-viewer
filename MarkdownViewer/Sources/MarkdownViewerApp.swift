@@ -96,6 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) { SessionRecovery.shared.removeBackup() }
+
     /// The scratch pad is the launch window; never add an untitled document.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 }

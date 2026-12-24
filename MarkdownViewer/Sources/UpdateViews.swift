@@ -101,8 +101,14 @@ struct UpdatePopover: View {
                 }
                 Text("Installing restarts Markdown Viewer. Your windows and unsaved work will be restored.")
                     .font(.callout).foregroundStyle(.secondary)
+                if !updates.notice.isEmpty {
+                    Label(updates.notice, systemImage: "exclamationmark.circle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 Button("Install and Restart", action: updates.installAndRestart)
                     .buttonStyle(.borderedProminent)
+                Text("If you quit first, the update is installed then.")
+                    .font(.caption).foregroundStyle(.secondary)
             case .installing:
                 ProgressView().controlSize(.small)
                 Text(updates.message)

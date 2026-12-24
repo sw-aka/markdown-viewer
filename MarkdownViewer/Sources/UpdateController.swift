@@ -12,6 +12,8 @@ final class UpdateController: NSObject {
     var phase: Phase = .idle
     var release: UpdateRelease?
     var message = ""
+    /// Why a downloaded update is still waiting, shown next to the install button.
+    var notice = ""
     var downloaded: UInt64 = 0
     var expected: UInt64 = 0
     var extractionProgress = 0.0
@@ -45,7 +47,8 @@ final class UpdateController: NSObject {
 
     @ObservationIgnored private var checkTask: Task<Void, Never>?
     @ObservationIgnored private var updater: SPUUpdater?
-    @ObservationIgnored private var driver: UpdateUserDriver?
+    /// Callbacks from any other driver belong to a download that was given up.
+    @ObservationIgnored var driver: UpdateUserDriver?
     @ObservationIgnored private var didLaunch = false
 
     override private init() {
@@ -153,6 +156,8 @@ final class UpdateController: NSObject {
         updater = sparkle
         downloaded = 0
         expected = 0
+        extractionProgress = 0
+        notice = ""
         phase = .downloading
         message = "Preparing download…"
         do {
@@ -163,14 +168,42 @@ final class UpdateController: NSObject {
 
     func installAndRestart() {
         guard phase == .readyToInstall else { return }
+        // macOS refuses to quit an app that is showing a dialog or a sheet.
+        guard NSApplication.shared.modalWindow == nil,
+              !NSApplication.shared.windows.contains(where: { $0.attachedSheet != nil }) else {
+            notice = "Close the open dialog first, then install the update."
+            return
+        }
         driver?.confirmInstallation()
     }
 
     func cancelDownload() {
         guard phase == .downloading else { return }
-        driver?.cancel?()
+        let cancelled = driver
+        // Sparkle may not have offered a way to cancel yet. The driver then
+        // stops at its next callback, because it is no longer the current one.
+        driver = nil
+        cancelled?.cancel?()
         phase = release == nil ? .idle : .available
         message = "Download cancelled."
+    }
+
+    /// The update waits for another attempt and editing continues.
+    func keepWaiting(_ reason: String) {
+        SessionRecovery.shared.cancelInstallation()
+        phase = .readyToInstall
+        message = "Ready to install"
+        notice = reason
+    }
+
+    /// Sparkle ended the session, for example because the administrator
+    /// password was not entered. Nothing was installed.
+    func updateSessionEnded() {
+        driver = nil
+        SessionRecovery.shared.cancelInstallation()
+        guard hasPendingDownload else { return }
+        phase = release == nil ? .idle : .available
+        message = ""
     }
 
     func fail(_ text: String) {
@@ -198,12 +231,29 @@ private enum UpdateError: LocalizedError {
 final class UpdateUserDriver: NSObject, SPUUserDriver {
     weak var controller: UpdateController?
     var cancel: (() -> Void)?
+    /// How long quitting may take before the windows are unlocked again.
+    var quitTimeout = Duration.seconds(10)
     private var installationChoice: CheckedContinuation<SPUUserUpdateChoice, Never>?
+    private var askToQuitAgain: (() -> Void)?
+    private var quitWatch: Task<Void, Never>?
+
+    init(controller: UpdateController) { self.controller = controller }
+
+    /// The controller, unless it has moved on to another download.
+    private var current: UpdateController? { controller?.driver === self ? controller : nil }
 
     func confirmInstallation() {
-        let choice = installationChoice
-        installationChoice = nil
-        choice?.resume(returning: .install)
+        if let choice = installationChoice {
+            installationChoice = nil
+            choice.resume(returning: .install)
+        } else if let askToQuitAgain {
+            // The installer already waits for the app to quit.
+            Task {
+                guard await saveSession() else { return }
+                watchForRefusedQuit()
+                askToQuitAgain()
+            }
+        }
     }
 
     func cancelPendingInstallation() {
@@ -211,57 +261,103 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
         installationChoice = nil
         choice?.resume(returning: .skip)
     }
-    init(controller: UpdateController) { self.controller = controller }
+
+    private func saveSession() async -> Bool {
+        guard let controller = current, controller.phase == .readyToInstall else { return false }
+        controller.phase = .installing
+        controller.notice = ""
+        controller.message = "Saving your windows and restarting…"
+        do {
+            try await SessionRecovery.shared.prepareForInstallation()
+            return current?.phase == .installing
+        } catch {
+            if current?.phase == .installing {
+                controller.keepWaiting("Your windows could not be saved, so the update was not installed. \(error.localizedDescription)")
+            }
+            return false
+        }
+    }
+
+    private func watchForRefusedQuit() {
+        quitWatch?.cancel()
+        quitWatch = Task { [weak self, quitTimeout] in
+            try? await Task.sleep(for: quitTimeout)
+            guard !Task.isCancelled, let controller = self?.current, controller.phase == .installing else { return }
+            controller.keepWaiting("Markdown Viewer could not quit. Close any open dialogs, then try again.")
+        }
+    }
 
     func show(_ request: SPUUpdatePermissionRequest) async -> SUUpdatePermissionResponse {
         SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false)
     }
-    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) { cancel = cancellation }
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        guard current != nil else { return cancellation() }
+        cancel = cancellation
+    }
     func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState) async -> SPUUserUpdateChoice {
-        guard let release = controller?.release, appcastItem.versionString == release.version,
-              !appcastItem.isInformationOnlyUpdate else {
-            controller?.fail("The update feed does not match the selected release.")
-            return .dismiss
+        await choice(version: appcastItem.versionString, informationOnly: appcastItem.isInformationOnlyUpdate, stage: state.stage)
+    }
+    func choice(version: String, informationOnly: Bool, stage: SPUUserUpdateStage) async -> SPUUserUpdateChoice {
+        // Skipping is what stops an installer that is already waiting.
+        let refusal: SPUUserUpdateChoice = stage == .installing ? .skip : .dismiss
+        guard let controller = current else { return refusal }
+        guard let release = controller.release, version == release.version, !informationOnly else {
+            controller.fail(stage == .installing
+                ? "An earlier update was still waiting to be installed. It was removed. Please try again."
+                : "The update feed does not match the selected release.")
+            return refusal
         }
-        return .install
+        // An installer from an earlier attempt goes on as soon as it is told
+        // to, so ask first, as for a new download.
+        return stage == .installing ? await showReadyToInstallAndRelaunch() : .install
     }
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
-    func showUpdateNotFoundWithError(_ error: any Error) async { controller?.fail(error.localizedDescription) }
-    func showUpdaterError(_ error: any Error) async { controller?.fail(error.localizedDescription) }
+    func showUpdateNotFoundWithError(_ error: any Error) async { current?.fail(error.localizedDescription) }
+    func showUpdaterError(_ error: any Error) async { current?.fail(error.localizedDescription) }
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        guard let controller = current else { return cancellation() }
         cancel = cancellation
-        controller?.phase = .downloading
-        controller?.message = "Downloading update…"
+        controller.phase = .downloading
+        controller.message = "Downloading update…"
     }
-    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) { controller?.expected = expectedContentLength }
-    func showDownloadDidReceiveData(ofLength length: UInt64) { controller?.downloaded += length }
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) { current?.expected = expectedContentLength }
+    func showDownloadDidReceiveData(ofLength length: UInt64) { current?.downloaded += length }
     func showDownloadDidStartExtractingUpdate() {
         cancel = nil
-        controller?.phase = .extracting
-        controller?.message = "Verifying and preparing update…"
+        current?.phase = .extracting
+        current?.message = "Verifying and preparing update…"
     }
-    func showExtractionReceivedProgress(_ progress: Double) { controller?.extractionProgress = min(1, max(0, progress)) }
+    func showExtractionReceivedProgress(_ progress: Double) { current?.extractionProgress = min(1, max(0, progress)) }
     func showReadyToInstallAndRelaunch() async -> SPUUserUpdateChoice {
-        guard let controller else { return .dismiss }
+        guard let controller = current else { return .skip }
+        cancel = nil
+        controller.notice = ""
         // Keep editing available and capture the session only after confirmation.
-        let choice = await withCheckedContinuation { continuation in
-            installationChoice = continuation
-            controller.phase = .readyToInstall
-            controller.message = "Ready to install"
+        while current != nil {
+            let choice = await withCheckedContinuation { continuation in
+                installationChoice = continuation
+                controller.phase = .readyToInstall
+                controller.message = "Ready to install"
+            }
+            guard choice == .install else { return .skip }
+            if await saveSession() {
+                watchForRefusedQuit()
+                return .install
+            }
+            // Saving failed. The update stays available for another attempt.
+            guard current?.phase == .readyToInstall else { return .skip }
         }
-        guard choice == .install, controller.phase == .readyToInstall else { return .skip }
-        controller.phase = .installing
-        controller.message = "Saving your windows and restarting…"
-        do {
-            try await SessionRecovery.shared.prepareForInstallation()
-            return .install
-        } catch {
-            controller.fail("Your session could not be saved. The update was stopped: \(error.localizedDescription)")
-            return .skip
-        }
+        return .skip
     }
-    func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {}
+    func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
+        askToQuitAgain = retryTerminatingApplication
+    }
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool) async {}
-    func dismissUpdateInstallation() { cancelPendingInstallation() }
+    func dismissUpdateInstallation() {
+        cancelPendingInstallation()
+        quitWatch?.cancel()
+        askToQuitAgain = nil
+        current?.updateSessionEnded()
+    }
 }

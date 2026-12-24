@@ -16,6 +16,10 @@ nonisolated struct SavedWindowSession: Codable {
     var previewScroll: Double
     var minimized: Bool
     var key: Bool
+    /// Missing in snapshots written before version 0.1.7.
+    var edited: Bool? = nil
+    /// SHA-256 of the file on disk that this text belongs to.
+    var fileDigest: Data? = nil
 }
 
 nonisolated struct SavedUpdateSession: Codable {

@@ -102,7 +102,8 @@ final class SnapshotRenderer: NSObject, WKScriptMessageHandler, WKNavigationDele
         guard let webView, let window else { return }
         // Give remote images and map tiles a moment, then grow to the full page height.
         try? await Task.sleep(for: .seconds(2))
-        let height = (try? await webView.evaluateJavaScript("document.documentElement.scrollHeight") as? Double) ?? 800
+        let measured = try? await webView.evaluateJavaScript("document.documentElement.scrollHeight")
+        let height = PageValue.number(measured, in: 1...1e9) ?? 800
         let size = NSSize(width: options.width, height: min(height, 30_000))
         window.setContentSize(size)
         webView.frame = NSRect(origin: .zero, size: size)

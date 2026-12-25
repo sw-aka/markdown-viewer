@@ -1,10 +1,32 @@
 // STL code blocks (ASCII STL) render as an interactive 3D viewer, like GitHub.
 import * as THREE from 'three';
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+// Vertex positions of an ASCII STL model. Not three's STLLoader: its patterns
+// take quadratic time on unclosed "solid" or "facet" lines, and it reads text
+// that does not start with "solid" as a binary file of any claimed size.
+export function parseSTL(source) {
+  if (!/^\s*solid/.test(source)) throw new Error('Not an ASCII STL model');
+  const positions = [];
+  for (const solid of source.split('endsolid')) {
+    // The name comes before the first facet and may contain anything.
+    const start = solid.indexOf('facet');
+    if (start < 0) continue;
+    for (const [, ...numbers] of solid.slice(start).matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) {
+      for (const text of numbers) {
+        const number = Math.fround(Number(text));
+        if (!Number.isFinite(number)) throw new Error(`Invalid number: ${text.slice(0, 40)}`);
+        positions.push(number);
+      }
+    }
+  }
+  if (!positions.length || positions.length % 9) throw new Error('The model has no complete triangles');
+  return new Float32Array(positions);
+}
+
 export function renderSTL(el, source, dark) {
-  const geometry = new STLLoader().parse(source);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(parseSTL(source), 3));
   geometry.computeVertexNormals();
   geometry.center();
   geometry.computeBoundingSphere();

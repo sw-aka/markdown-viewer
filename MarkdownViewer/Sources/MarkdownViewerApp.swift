@@ -70,7 +70,7 @@ struct UpdateCommands: Commands {
 
 /// An opened file takes the place of an empty launch scratch pad.
 private struct DocumentContentView: View {
-    @Binding var text: String
+    @Binding var text: SourceText
     let fileURL: URL?
     @Environment(\.dismissWindow) private var dismissWindow
 

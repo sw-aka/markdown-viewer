@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 final class ScratchPadStore {
     static let shared = ScratchPadStore()
 
-    var text: String {
+    var text: SourceText {
         didSet { scheduleSave() }
     }
 
@@ -20,7 +20,7 @@ final class ScratchPadStore {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         fileURL = folder.appending(path: "Scratch Pad.md")
         if let data = try? Data(contentsOf: fileURL), let saved = try? MarkdownDocument.decode(data) {
-            text = saved
+            text = SourceText(saved)
         } else {
             text = ""
         }
@@ -36,7 +36,7 @@ final class ScratchPadStore {
     }
 
     func saveNow() {
-        try? Data(text.utf8).write(to: fileURL, options: .atomic)
+        try? Data(text.string.utf8).write(to: fileURL, options: .atomic)
     }
 }
 
@@ -62,7 +62,7 @@ struct ScratchPadView: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try Data(store.text.utf8).write(to: url, options: .atomic)
+            try Data(store.text.string.utf8).write(to: url, options: .atomic)
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
         } catch {
             NSAlert(error: error).runModal()

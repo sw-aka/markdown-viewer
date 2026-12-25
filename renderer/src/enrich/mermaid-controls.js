@@ -15,6 +15,9 @@ export function addMermaidControls(host, diagram) {
   let dialog = null;
   let previousFocus = null;
   const paint = () => { diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; };
+  // The transform also confines position:fixed content of the diagram (its CSS
+  // comes from the document) to the clipped viewport, so set it from the start.
+  paint();
   const reset = () => { scale = 1; x = y = 0; paint(); };
   const zoom = (factor) => { scale = Math.min(8, Math.max(0.25, scale * factor)); paint(); };
   const button = (label, path, action, parent) => {

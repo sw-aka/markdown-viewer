@@ -7,6 +7,10 @@
 <!-- Defense in depth: no script from anywhere but the bundle, no plugins, no
      frames, no forms. Images may come from the web and local files (mdv:). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' mdv: https: http: data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' mdv: https: http:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- Opening a document must not look up the hosts it links to, and image
+     servers learn nothing about the page. -->
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
 <title>Preview</title>
 <link rel="stylesheet" href="renderer.css">
 </head>

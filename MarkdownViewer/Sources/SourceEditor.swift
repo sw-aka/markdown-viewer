@@ -1,9 +1,20 @@
 import AppKit
 import SwiftUI
 
+/// NSTextView does not report a cancelled composition, although a composition
+/// also deletes the selection it replaces. The same goes for an empty one that
+/// comes without a composition. The document would keep that text.
+final class ComposingTextView: NSTextView {
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let wasComposing = hasMarkedText(), length = textStorage?.length
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if !hasMarkedText(), wasComposing || textStorage?.length != length { didChangeText() }
+    }
+}
+
 /// Plain-text Markdown editor backed by NSTextView, with light syntax colouring.
 struct SourceEditor: NSViewRepresentable {
-    @Binding var text: String
+    @Binding var text: SourceText
     @Environment(\.isEnabled) private var isEnabled
     let scrollSync: ScrollSync
     let syncEnabled: Bool
@@ -15,13 +26,23 @@ struct SourceEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
+        // TextKit 1: with TextKit 2, undo changes the text without telling the
+        // delegate, so the document would keep, and save, the text before it.
+        let textView = ComposingTextView(usingTextLayoutManager: false)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = .width
+        textView.textContainer?.widthTracksTextView = true
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        scrollView.hasVerticalScroller = true
+        textView.frame.size = scrollView.contentSize
+        scrollView.documentView = textView
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .textBackgroundColor
         scrollView.autohidesScrollers = true
         scrollView.automaticallyAdjustsContentInsets = true
 
-        let textView = scrollView.documentView as! NSTextView
         textView.delegate = context.coordinator
         textView.isRichText = false
         textView.importsGraphics = false
@@ -44,7 +65,7 @@ struct SourceEditor: NSViewRepresentable {
         textView.insertionPointColor = .controlAccentColor
         textView.setAccessibilityIdentifier("SourceEditor")
 
-        textView.string = text
+        textView.string = text.string
         if let storage = textView.textStorage { MarkdownHighlighter.highlight(storage) }
         context.coordinator.textView = textView
 
@@ -64,21 +85,35 @@ struct SourceEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
-        textView.isEditable = isEnabled
-        if textView.string != text {
+        // While an input method composes, the editor also holds characters that
+        // are not final and that the document does not have. Taking them away
+        // would break typing, so then look for a change of the document itself.
+        let isComposing = textView.hasMarkedText()
+        let isOutsideChange = isComposing ? text != context.coordinator.knownText : !textView.string.isSameText(as: text.string)
+        // First, because the input method may answer below with newer text.
+        context.coordinator.knownText = text
+        if isOutsideChange {
             // External change (revert, document undo): the editor's own undo
             // stack no longer matches the text.
             context.coordinator.undoManager.removeAllActions()
-            let length = (text as NSString).length
+            let length = (text.string as NSString).length
             let selection = textView.selectedRanges.map { value -> NSValue in
                 let range = value.rangeValue
                 let location = min(range.location, length)
-                return NSValue(range: NSRange(location: location, length: min(range.length, length - location)))
+                // What is selected in a composition says nothing about the new
+                // text, and a late answer would replace the selection.
+                return NSValue(range: NSRange(location: location, length: isComposing ? 0 : min(range.length, length - location)))
             }
-            textView.string = text
+            textView.string = text.string
+            // The input method must not go on with characters that are gone. It
+            // is told last, when it can no longer put them into the document.
+            if isComposing { textView.inputContext?.discardMarkedText() }
             if let storage = textView.textStorage { MarkdownHighlighter.highlight(storage) }
             textView.selectedRanges = selection.isEmpty ? [NSValue(range: NSRange(location: length, length: 0))] : selection
         }
+        // Locking the editor makes AppKit commit what is being composed, so the
+        // new text of the document must be in place before that.
+        textView.isEditable = isEnabled
         // Keystrokes must not go to a collapsed editor.
         let focus = takesFocus && !context.coordinator.hadFocusRequest
         let active = isActive
@@ -102,6 +137,8 @@ struct SourceEditor: NSViewRepresentable {
         var parent: SourceEditor
         weak var textView: NSTextView?
         var hadFocusRequest = false
+        /// The document's text as the editor last received or sent it.
+        var knownText: SourceText
         /// The editor keeps its own undo stack (fine-grained typing undo),
         /// separate from the document's, which SwiftUI also writes to.
         let undoManager = UndoManager()
@@ -110,12 +147,17 @@ struct SourceEditor: NSViewRepresentable {
 
         init(_ parent: SourceEditor) {
             self.parent = parent
+            knownText = parent.text
         }
 
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
             if let storage = textView.textStorage { MarkdownHighlighter.highlight(storage) }
-            parent.text = textView.string
+            let text = SourceText(textView.string)
+            // Writing equal text would still mark the document as edited.
+            guard text != knownText else { return }
+            knownText = text
+            parent.text = text
         }
 
         // MARK: Scroll sync
@@ -151,6 +193,9 @@ struct SourceEditor: NSViewRepresentable {
             guard parent.syncEnabled, let textView, let layoutManager = textView.layoutManager,
                   let container = textView.textContainer, let scrollView = textView.enclosingScrollView else { return }
             let string = textView.string as NSString
+            // Int(line) stops the app for a number that is not finite or too large.
+            guard line.isFinite else { return }
+            let line = min(max(line, 0), Double(string.length))
             let whole = Int(line)
             let start = characterIndex(ofLine: whole, in: string)
             let lineRange = string.lineRange(for: NSRange(location: start, length: 0))

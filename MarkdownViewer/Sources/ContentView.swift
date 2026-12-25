@@ -3,7 +3,7 @@ import SwiftUI
 /// Editor + preview window content, shared by document windows and the
 /// scratch pad.
 struct ContentView: View {
-    @Binding var text: String
+    @Binding var text: SourceText
     /// Folder that relative links and images resolve against, if any.
     let baseDirectory: URL?
     var sessionKind: SessionWindowKind = .document

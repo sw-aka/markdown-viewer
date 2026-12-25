@@ -127,7 +127,15 @@ const renderers = {
     const mermaid = await loadMermaid();
     // bindFunctions is not called: in strict mode it only wires up tooltips,
     // which Mermaid inserts into <body> with document-controlled markup.
-    const { svg } = await mermaid.render(`mdv-mermaid-${++mermaidCounter}`, source);
+    const id = `mdv-mermaid-${++mermaidCounter}`;
+    let svg;
+    try {
+      ({ svg } = await mermaid.render(id, source));
+    } finally {
+      // A failed diagram leaves its work node in <body>. Only this one: the
+      // next diagram may already be at work in its own.
+      document.getElementById(`d${id}`)?.remove();
+    }
     const wrapper = document.createElement('div');
     wrapper.className = 'mdv-mermaid-diagram';
     wrapper.innerHTML = svg;
@@ -158,8 +166,6 @@ async function enrichBlock(el) {
     if (typeof dispose === 'function') disposers.set(el, dispose);
     el.dataset.rendered = 'true';
   } catch (error) {
-    // Mermaid leaves stray error nodes in <body> on failure.
-    document.querySelectorAll('body > [id^="dmdv-mermaid-"]').forEach((n) => n.remove());
     const label = { mermaid: 'Unable to render Mermaid diagram', geojson: 'Unable to render GeoJSON', topojson: 'Unable to render TopoJSON', stl: 'Unable to render STL' }[kind];
     el.replaceChildren(errorBox(label, String(error?.message ?? error)));
     el.dataset.rendered = 'error';

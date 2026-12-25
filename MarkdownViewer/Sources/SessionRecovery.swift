@@ -12,10 +12,10 @@ final class SessionRecovery {
         weak var window: NSWindow?
         var kind: SessionWindowKind
         var fileURL: URL?
-        var text: Binding<String>
+        var text: Binding<SourceText>
         var mode: Binding<ViewMode>
         var fraction: Binding<Double>
-        init(id: UUID, window: NSWindow, kind: SessionWindowKind, fileURL: URL?, text: Binding<String>, mode: Binding<ViewMode>, fraction: Binding<Double>) {
+        init(id: UUID, window: NSWindow, kind: SessionWindowKind, fileURL: URL?, text: Binding<SourceText>, mode: Binding<ViewMode>, fraction: Binding<Double>) {
             self.id = id; self.window = window; self.kind = kind; self.fileURL = fileURL
             self.text = text; self.mode = mode; self.fraction = fraction
         }
@@ -85,7 +85,8 @@ final class SessionRecovery {
             entry.fraction.wrappedValue = min(0.9, max(0.1, saved.fraction))
             // Setting equal text would still mark the document as edited, and
             // autosave would then rewrite a file nobody changed.
-            if entry.text.wrappedValue != saved.text { entry.text.wrappedValue = saved.text }
+            let text = SourceText(saved.text)
+            if entry.text.wrappedValue != text { entry.text.wrappedValue = text }
             window.setFrame(window.constrainFrameRect(saved.frame, to: nil), display: true)
             if saved.minimized { window.miniaturize(nil) }
             else if saved.key { window.makeKeyAndOrderFront(nil) }
@@ -145,7 +146,7 @@ final class SessionRecovery {
         let editor = descendant(NSTextView.self, in: window.contentView)
         let selection = editor?.selectedRange() ?? NSRange(location: 0, length: 0)
         var saved = SavedWindowSession(
-            kind: entry.kind, fileURL: entry.fileURL, text: entry.text.wrappedValue,
+            kind: entry.kind, fileURL: entry.fileURL, text: entry.text.wrappedValue.string,
             mode: entry.mode.wrappedValue.rawValue, fraction: entry.fraction.wrappedValue,
             frame: window.frame, selectionLocation: selection.location, selectionLength: selection.length,
             editorScroll: editor?.enclosingScrollView?.contentView.bounds.origin ?? .zero,
@@ -158,7 +159,7 @@ final class SessionRecovery {
             saved.fileDigest = Data()
             return saved
         }
-        saved.edited = document?.isDocumentEdited ?? ((try? MarkdownDocument.decode(data)) != saved.text)
+        saved.edited = document?.isDocumentEdited ?? !saved.text.isSameText(as: try? MarkdownDocument.decode(data))
         saved.fileDigest = Data(SHA256.hash(data: data))
         // Someone else changed the file after it was opened: match nothing, so
         // the edited text comes back beside the file and not in its place.
@@ -177,7 +178,7 @@ final class SessionRecovery {
             guard let webView = descendant(WKWebView.self, in: entry.window?.contentView) else { continue }
             missing += 1
             webView.evaluateJavaScript("window.scrollY") { value, _ in
-                positions[entry.id] = value as? Double ?? 0
+                positions[entry.id] = PageValue.number(value, in: PageValue.offsets) ?? 0
                 missing -= 1
             }
         }
@@ -301,7 +302,7 @@ final class SessionRecovery {
             // snapshot behind, which must not replace later writing.
             var result = saved
             if let modified = modificationDate(ScratchPadStore.shared.fileURL), modified >= written {
-                result.text = ScratchPadStore.shared.text
+                result.text = ScratchPadStore.shared.text.string
             }
             return result
         }
@@ -315,11 +316,11 @@ final class SessionRecovery {
             // From version 0.1.6, which wrote the same bytes again while it
             // quit. Only a clearly later date means that the file changed.
             if let modified = modificationDate(url), modified.timeIntervalSince(written) > 60,
-               (try? MarkdownDocument.decode(data)) != saved.text { result.fileURL = nil }
+               !saved.text.isSameText(as: try? MarkdownDocument.decode(data)) { result.fileURL = nil }
             return result
         }
         guard let digest = saved.fileDigest, digest != Data(SHA256.hash(data: data)),
-              let text = try? MarkdownDocument.decode(data), text != saved.text else { return saved }
+              let text = try? MarkdownDocument.decode(data), !text.isSameText(as: saved.text) else { return saved }
         if saved.edited == false { result.text = text } else { result.fileURL = nil }
         return result
     }
@@ -335,7 +336,7 @@ final class SessionRecovery {
 
     func restoreEditor(in editor: NSTextView) {
         guard let window = editor.window, let saved = editorRestorations[ObjectIdentifier(window)],
-              editor.string == saved.text else { return }
+              editor.string.isSameText(as: saved.text) else { return }
         editorRestorations.removeValue(forKey: ObjectIdentifier(window))
         let count = (editor.string as NSString).length
         let location = min(count, max(0, saved.selectionLocation))
@@ -384,7 +385,7 @@ struct SessionWindowAnchor: NSViewRepresentable {
     let id: UUID
     let kind: SessionWindowKind
     let fileURL: URL?
-    @Binding var text: String
+    @Binding var text: SourceText
     @Binding var mode: ViewMode
     @Binding var fraction: Double
 

@@ -49,14 +49,33 @@ export function hash(text) {
 // Tokenizes start tags the way the HTML parser does (attributes may be
 // separated by whitespace or '/'), so nothing a browser would read as an
 // attribute can slip past. Unterminated tags are escaped to text.
-const DROPPED_TAGS = new Set(['svg', 'math']);
-const RAW_TEXT_TAGS = new Set(['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'textarea', 'title']);
+const DROPPED_TAGS = new Set(['svg', 'math', 'noscript']);
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'textarea', 'title']);
 
-export function filterRawHtml(html) {
+// Sets `found.openComment` if the text ends inside a comment.
+export function filterRawHtml(html, found = {}) {
   let out = '';
   let i = 0;
   const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
   const isLetter = (c) => /[a-zA-Z]/.test(c ?? '');
+  // Like indexOf for positions that only grow, without searching the same
+  // text again for every tag.
+  const finder = (needle) => {
+    let at = -2;
+    return (from) => {
+      if (at !== -1 && at < from) at = html.indexOf(needle, from);
+      return at;
+    };
+  };
+  const commentEnd = finder('-->');
+  const commentBangEnd = finder('--!>');
+  // ASCII only: toLowerCase() makes some letters longer, and the positions
+  // found in it would then let markup after the end tag skip this filter.
+  let lowerHtml = null;
+  const lowered = () => (lowerHtml ??= html.replace(/[A-Z]+/g, (c) => c.toLowerCase()));
+  // Each unclosed tag is read to the end of the text. Past this many
+  // characters the rest is shown as text.
+  let unclosedBudget = 10000 + 16 * html.length;
 
   // Parses a tag's name and attributes from just after '<' or '</'.
   // Returns null when the tag never closes.
@@ -104,31 +123,37 @@ export function filterRawHtml(html) {
       break;
     }
     out += html.slice(i, lt);
+    if (unclosedBudget < 0) {
+      out += html.slice(lt).replace(/</g, '&lt;');
+      break;
+    }
     const next = html[lt + 1];
 
-    // Comments, declarations and processing instructions are copied verbatim
-    // up to where the HTML parser ends them, never re-scanned for tags.
+    // Nothing is copied as it is: every '<' in the result starts a tag that this
+    // filter wrote, so no parser state can turn hidden text into markup.
+    // Comments, declarations, processing instructions and "</ " are left out up
+    // to where the HTML parser ends them.
     if (html.startsWith('<!--', lt)) {
       let end;
       if (html.startsWith('>', lt + 4)) end = lt + 5;
       else if (html.startsWith('->', lt + 4)) end = lt + 6;
       else {
         // The parser also ends a comment at '--!>'.
-        const a = html.indexOf('-->', lt + 4);
-        const b = html.indexOf('--!>', lt + 4);
-        if (a < 0 && b < 0) end = html.length;
+        const a = commentEnd(lt + 4);
+        const b = commentBangEnd(lt + 4);
+        if (a < 0 && b < 0) {
+          end = html.length;
+          found.openComment = true;
+        }
         else if (b < 0 || (a >= 0 && a < b)) end = a + 3;
         else end = b + 4;
       }
-      out += html.slice(lt, end);
       i = end;
       continue;
     }
-    if (next === '!' || next === '?') {
+    if (next === '!' || next === '?' || (next === '/' && !isLetter(html[lt + 2]))) {
       const close = html.indexOf('>', lt);
-      const end = close < 0 ? html.length : close + 1;
-      out += html.slice(lt, end);
-      i = end;
+      i = close < 0 ? html.length : close + 1;
       continue;
     }
 
@@ -137,6 +162,7 @@ export function filterRawHtml(html) {
     if (next === '/' && isLetter(html[lt + 2])) {
       const parsed = parseTag(lt + 2);
       if (!parsed) {
+        unclosedBudget -= html.length - lt;
         out += '&lt;';
         i = lt + 1;
         continue;
@@ -147,13 +173,14 @@ export function filterRawHtml(html) {
     }
 
     if (!isLetter(next)) {
-      out += '<';
+      out += '&lt;';
       i = lt + 1;
       continue;
     }
 
     const parsed = parseTag(lt + 1);
     if (!parsed) {
+      unclosedBudget -= html.length - lt;
       // Not a complete tag: show it as text rather than guess.
       out += '&lt;';
       i = lt + 1;
@@ -169,30 +196,34 @@ export function filterRawHtml(html) {
     const kept = [];
     for (const [name, rawValue] of parsed.attrs) {
       const lower = name.toLowerCase();
-      if (lower === 'style' || lower === 'class' || lower.startsWith('on')) continue;
+      if (lower === 'style' || lower === 'class' || lower === 'data-line' || lower.startsWith('on')) continue;
       let value = rawValue ?? '';
       if (rawValue === undefined && lower !== 'id' && lower !== 'name') {
-        kept.push(name);
+        kept.push(`${name}=""`);
         continue;
       }
       if ((lower === 'id' || lower === 'name') && !value.startsWith('user-content-')) {
         value = `user-content-${value}`;
       }
-      kept.push(`${name}="${value.replace(/"/g, '&quot;')}"`);
+      kept.push(`${name}="${value.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}"`);
     }
     out += `<${parsed.tag}${kept.length ? ' ' + kept.join(' ') : ''}${parsed.selfClose ? ' /' : ''}>`;
     i = parsed.end;
     // Raw text and RCDATA elements: the parser reads their content as text up
-    // to the matching end tag, so copy it verbatim instead of looking for tags.
+    // to the matching end tag, so keep it as text instead of looking for tags.
     const lowerTag = parsed.tag.toLowerCase();
     if (lowerTag === 'plaintext') {
-      out += html.slice(i);
+      out += html.slice(i).replace(/</g, '&lt;');
       break;
     }
     if (RAW_TEXT_TAGS.has(lowerTag)) {
-      const close = html.toLowerCase().indexOf(`</${lowerTag}`, i);
-      const end = close < 0 ? html.length : close;
-      out += html.slice(i, end);
+      // "</titlex" does not end a title.
+      const endTag = new RegExp(`</${lowerTag}[\\t\\n\\f\\r />]`, 'g');
+      endTag.lastIndex = i;
+      const end = endTag.exec(lowered())?.index ?? html.length;
+      const content = html.slice(i, end);
+      // The end tag is written here: the document's own may lack its '>'.
+      out += `${content.replace(/</g, '&lt;')}</${lowerTag}>`;
       i = end;
     }
   }
@@ -461,9 +492,72 @@ function sourceMapPlugin(md) {
   });
 }
 
+// A comment that a raw HTML block leaves open goes on up to the next raw "-->",
+// past any Markdown in between, like on GitHub. The filter sees one block at a
+// time, so what the comment hides is removed here. Footnotes are shown at the
+// end of the page and have comments of their own.
+function hideOpenComments(tokens, md, env) {
+  const shown = [];
+  // The lists and quotes that start inside the comment and are still open.
+  let started = [];
+  let open = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'footnote_reference_open') {
+      const first = i + 1;
+      for (let depth = 1; depth > 0;) depth += { footnote_reference_open: 1, footnote_reference_close: -1 }[tokens[++i].type] ?? 0;
+      shown.push(token);
+      for (const inner of hideOpenComments(tokens.slice(first, i), md, env)) shown.push(inner);
+      shown.push(tokens[i]);
+      continue;
+    }
+    const isHtml = token.type === 'html_block';
+    const inlineEnd = open && token.type === 'inline' ? rawCommentEnd(token.content, md, env) : -1;
+    if (inlineEnd >= 0 || (open && isHtml && /--!?>/.test(token.content))) {
+      token.content = isHtml ? `<!-- ${token.content}` : token.content.slice(inlineEnd);
+      for (const outer of started) shown.push(outer);
+      started = [];
+    } else if (open) {
+      if (token.nesting > 0) started.push(token);
+      else if (token.nesting < 0 && !started.pop()) shown.push(token);
+      continue;
+    }
+    shown.push(token);
+    open = isHtml && token.content.includes('<!--') && leavesCommentOpen(token.content);
+  }
+  return shown;
+}
+
+// Where the first "-->" in the raw HTML of a paragraph or heading ends, or -1.
+function rawCommentEnd(text, md, env) {
+  if (!/--!?>/.test(text)) return -1;
+  const tokens = [];
+  // With an env of its own, so that footnotes are not counted twice.
+  md.inline.parse(text, md, { references: env.references }, tokens);
+  let at = 0;
+  for (const { type, content } of tokens) {
+    if (type !== 'html_inline') continue;
+    at = text.indexOf(content, at);
+    if (at < 0) return -1;
+    const end = /--!?>/.exec(content);
+    if (end) return at + end.index + end[0].length;
+    at += content.length;
+  }
+  return -1;
+}
+
+function leavesCommentOpen(html) {
+  const found = {};
+  filterRawHtml(html, found);
+  return found.openComment === true;
+}
+
 // Filters user-written HTML. Registered right after the inline rule, before
 // the task-lists plugin inserts its own checkbox HTML tokens.
 function rawHtmlPlugin(md) {
+  md.core.ruler.after('block', 'github_open_comments', (state) => {
+    state.tokens = hideOpenComments(state.tokens, state.md, state.env);
+  });
   md.core.ruler.after('inline', 'mdv_raw_html', (state) => {
     // Inline footnotes (^[...]) keep their tokens in env until footnote_tail.
     for (const note of state.env.footnotes?.list ?? []) {
@@ -516,20 +610,30 @@ function autolinkPlugin(md) {
 
 // --- Front matter: GitHub shows YAML front matter as a table ----------------
 
-function renderYamlValue(value) {
+// Aliases let a few lines of YAML stand for millions of values, or for a value
+// that contains itself. Give up like for invalid YAML.
+const YAML_BUDGET = 2_000_000;
+function spend(budget, characters) {
+  budget.left -= characters + 20;
+  if (budget.left < 0) throw new Error('Front matter is too large');
+}
+
+function renderYamlValue(value, budget) {
+  spend(budget, typeof value === 'string' ? value.length : 0);
   if (value === null || value === undefined) return '';
   if (Array.isArray(value)) {
-    return `<table><tbody><tr>${value.map((v) => `<td><div>${renderYamlValue(v)}</div></td>`).join('')}</tr></tbody></table>`;
+    return `<table><tbody><tr>${value.map((v) => `<td><div>${renderYamlValue(v, budget)}</div></td>`).join('')}</tr></tbody></table>`;
   }
   if (value instanceof Date) return escapeHtml(value.toISOString());
-  if (typeof value === 'object') return renderYamlTable(value);
+  if (typeof value === 'object') return renderYamlTable(value, budget);
   return escapeHtml(String(value));
 }
 
-function renderYamlTable(obj) {
+function renderYamlTable(obj, budget) {
   const keys = Object.keys(obj);
+  for (const k of keys) spend(budget, k.length);
   const head = keys.map((k) => `<th>${escapeHtml(k)}</th>`).join('');
-  const body = keys.map((k) => `<td><div>${renderYamlValue(obj[k])}</div></td>`).join('');
+  const body = keys.map((k) => `<td><div>${renderYamlValue(obj[k], budget)}</div></td>`).join('');
   return `<table><thead><tr>${head}</tr></thead><tbody><tr>${body}</tr></tbody></table>`;
 }
 
@@ -546,7 +650,11 @@ export function extractFrontMatter(source) {
   const blank = '\n'.repeat(match[0].split('\n').length - 1);
   const body = blank + source.slice(match[0].length);
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { body, html: '' };
-  return { body, html: `<markdown-accessiblity-table data-line="0">${renderYamlTable(data)}</markdown-accessiblity-table>\n` };
+  try {
+    return { body, html: `<markdown-accessiblity-table data-line="0">${renderYamlTable(data, { left: YAML_BUDGET })}</markdown-accessiblity-table>\n` };
+  } catch {
+    return { body: source, html: '' };
+  }
 }
 
 // --- Public API -------------------------------------------------------------

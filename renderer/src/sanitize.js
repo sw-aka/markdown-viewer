@@ -9,9 +9,24 @@ const FORBID_TAGS = [
   'dialog',
 ];
 
-const FORBID_ATTR = ['style', 'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor'];
+const FORBID_ATTR = [
+  'style', 'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor',
+  // Media must not start playing because a file was opened, and an unclosed
+  // <div inert> must not disable the rest of the page.
+  'autoplay', 'inert', 'background',
+];
 
 const SAFE_SRCSET_URL = /^(?:https?:|mdv:|data:image\/(?:png|gif|jpe?g|webp);)/i;
+// DOMPurify lets schemes that contain a digit through ("x1:"), and it checks
+// URLs before they are resolved: decide on the final value. It has already
+// refused data: anywhere but in media elements.
+const SAFE_SCHEME = /^(?:https?|ftp|mailto|tel|mdv|data):/i;
+const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const isSafeURL = (url) => {
+  // The URL parser drops these characters, so "x1\t:" is a scheme too.
+  const cleaned = url.replace(/[\u0000-\u0020]/g, '');
+  return !ANY_SCHEME.test(cleaned) || SAFE_SCHEME.test(cleaned);
+};
 const ABSOLUTE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
 export function resolveRelative(url, baseURL) {
@@ -42,8 +57,22 @@ export function createSanitizer(DOMPurify) {
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     for (const attr of ['src', 'href', 'poster']) {
       if (node.hasAttribute?.(attr)) {
-        node.setAttribute(attr, resolveRelative(node.getAttribute(attr), baseURL));
+        const url = resolveRelative(node.getAttribute(attr), baseURL);
+        if (isSafeURL(url)) node.setAttribute(attr, url);
+        else node.removeAttribute(attr);
       }
+    }
+    // markdown.js prefixes these already. Checked again here because an
+    // unprefixed one could shadow the page's own names.
+    for (const attr of ['id', 'name']) {
+      const value = node.getAttribute?.(attr);
+      if (value != null && value !== 'footnote-label' && !value.startsWith('user-content-')) {
+        node.setAttribute(attr, `user-content-${value}`);
+      }
+    }
+    // Scroll sync calculates with these numbers and sends them to the app.
+    if (node.hasAttribute?.('data-line') && !/^\d{1,9}$/.test(node.getAttribute('data-line'))) {
+      node.removeAttribute('data-line');
     }
     if (node.hasAttribute?.('srcset')) {
       // DOMPurify checks srcset as one string; check each candidate's URL.

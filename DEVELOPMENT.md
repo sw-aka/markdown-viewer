@@ -4,16 +4,13 @@ The native app lives in `MarkdownViewer/Sources`. Its WebKit renderer is in `ren
 
 `project.yml` defines the Xcode project. Run `xcodegen generate` after adding Swift files or editing the specification, and include the regenerated project in the same change.
 
-## Local checks
+## Building
 
 ```sh
 cd renderer
 npm ci
-npm test
 npm run build
 cd ..
-python3 -m unittest discover -s tests -p 'test_*.py'
-scripts/test-swift.sh
 scripts/bootstrap-sparkle.sh
 xcodebuild -project MarkdownViewer.xcodeproj -scheme MarkdownViewer \
   -configuration Debug -derivedDataPath build/DerivedData build
@@ -40,4 +37,4 @@ Release and update configuration is described in [RELEASING.md](RELEASING.md).
 - `UpdateViews.swift` provides the toolbar progress indicator, popover, and Settings.
 - `SessionRecovery.swift` snapshots windows and unsaved buffers before installation and restores them on relaunch. It never replaces a file that changed in the meantime.
 
-Run `scripts/test-swift.sh` and the Python tests in `tests` for release and recovery-model validation. Sparkle handles archive authentication, extraction, installation and relaunch.
+Sparkle handles archive authentication, extraction, installation and relaunch.

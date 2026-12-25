@@ -1,5 +1,5 @@
 // Markdown -> HTML conversion that mirrors GitHub's rendering of .md files.
-// Pure module (no DOM access) so it can be unit tested under Node.
+// Pure module (no DOM access).
 // Sanitizing and post-render enrichment (Mermaid, math, maps, STL) live in
 // sanitize.js and main.js.
 

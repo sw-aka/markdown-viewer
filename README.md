@@ -149,7 +149,6 @@ For renderer development, use **Node.js 26 or later** and npm:
 ```sh
 cd renderer
 npm ci
-npm test
 npm run build
 ```
 

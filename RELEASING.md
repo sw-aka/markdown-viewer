@@ -28,7 +28,7 @@ Each release contains a universal `arm64` + `x86_64` application ZIP, its SHA-25
 
 ## Release jobs
 
-1. **validate** runs the tests and a Debug build.
+1. **validate** builds the renderer, checks that the committed renderer and license notices match it, and makes a Debug build.
 2. **build** compiles the universal application with `scripts/build-release.sh`. It has no access to secrets.
 3. **release** waits for the `release` environment, then runs `scripts/sign-release.sh` on the archive from the build job. It checks the archive's contents, version, channel, architectures and update key, signs the update, verifies the signature, and writes the checksum, feed and notes. Only then does `scripts/publish-release.py` create the GitHub release.
 
@@ -88,12 +88,3 @@ After **Download Update**, the toolbar and popover show download progress. Writi
 The snapshot stores each open document's current text, original file URL, window frame, view mode, split, editor selection and scroll positions. Untitled documents and Scratch Pad text are included. The app does not save unsaved text over the original files to perform an update. On relaunch, it restores the windows and buffers; if an original file is gone, or changed after the snapshot, unsaved text is restored as an untitled document and never replaces the newer file. Editor undo history is not serialized across the restart.
 
 Recovery data is stored locally in Application Support with owner-only permissions. It is removed after successful restoration; a copy, `Last Update Session.json`, stays until the app next quits normally. If the app crashes first, the next launch keeps that copy under another name and says where. A failed installation restores document edited flags and removes the pending update snapshot. A snapshot that version 0.1.6 left behind does not replace a scratch pad or file that is newer. If a document cannot be reopened, only that document stays in the recovery file, for another attempt at the next launch. An unreadable recovery file is renamed and kept, and the app says where.
-
-## Validation
-
-```sh
-python3 -m unittest discover -s tests -p 'test_*.py'
-scripts/test-swift.sh
-```
-
-`tests/update_server.py` is a local signed-update fixture for Debug builds, including unavailable, error, cancelled-download and invalid-signature scenarios. Release builds ignore the test-server command-line option.

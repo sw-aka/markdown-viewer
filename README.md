@@ -2,11 +2,12 @@
 
 # Markdown Viewer
 
-**A native macOS app for writing Markdown and seeing it come to life.**
+**Open, read and edit Markdown files on your Mac.**
 
-GitHub-style previews. A self-saving scratch pad. A little more room for your ideas.
+Markdown (`.md`) is plain text with simple marks for headings, lists and links.<br>
+Type on the left, see the finished page on the right, as GitHub would show it.
 
-**[Download](#download)** · **macOS 26+** · **SwiftUI** · **Liquid Glass**
+**[Download for Mac](https://github.com/sw-aka/markdown-viewer/releases/latest)** · needs macOS 26 or later · [how to install](#download)
 
 </div>
 
@@ -23,9 +24,9 @@ GitHub-style previews. A self-saving scratch pad. A little more room for your id
 1. Open the ZIP to unpack it. Safari does this for you, so you may find **Markdown Viewer** in Downloads already.
 2. Drag **Markdown Viewer** into your **Applications** folder.
 3. Open it. macOS says **“Markdown Viewer” Not Opened**, because the app is not notarized by Apple. Click **Done**, not Move to Trash.
-4. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to Markdown Viewer. Confirm with your password or Touch ID.
+4. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** next to Markdown Viewer. Click **Open Anyway** again and enter an administrator password.
 
-You do this once. The app opens with its Scratch Pad, ready to type, and [updates itself](#updates) from then on.
+You do this once. The app opens with its Scratch Pad, ready to type, and [tells you about updates](#updates).
 
 <details>
 <summary><strong>Verify your download</strong></summary>
@@ -43,6 +44,8 @@ Releases are built from this repository by [GitHub Actions](.github/workflows/bu
 </details>
 
 ## Write, preview, keep going
+
+For reading a file you were sent, or for writing READMEs and notes.
 
 Start in the **Scratch Pad** and write immediately. It saves itself, including when you quit. Open a file when you need one, or use **Save as File…** to turn your scratch text into a Markdown document.
 

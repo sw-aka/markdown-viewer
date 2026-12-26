@@ -52,6 +52,8 @@ final class SnapshotRenderer: NSObject, WKScriptMessageHandler, WKNavigationDele
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(LocalSchemeHandler(), forURLScheme: LocalSchemeHandler.scheme)
         configuration.userContentController.add(self, name: "mdv")
+        // WebKit pauses a page that nobody sees after some seconds, with its timers.
+        configuration.preferences.inactiveSchedulingPolicy = .none
         let frame = NSRect(x: 0, y: 0, width: options.width, height: 800)
         let webView = WKWebView(frame: frame, configuration: configuration)
         webView.navigationDelegate = self
@@ -77,21 +79,21 @@ final class SnapshotRenderer: NSObject, WKScriptMessageHandler, WKNavigationDele
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         Self.log("message \(type)")
         switch type {
-        case "ready": render()
+        case "ready": Task { await render() }
         case "rendered": Task { await snapshot() }
         default: break
         }
     }
 
-    private func render() {
+    private func render() async {
         guard let text = try? String(contentsOf: options.input, encoding: .utf8) else {
             Self.finish("cannot read \(options.input.path)", status: 1)
             return
         }
-        let base = LocalSchemeHandler.documentURL(for: options.input.deletingLastPathComponent(), isDirectory: true).absoluteString
+        let folder = await LocalSchemeHandler.folderOptions(for: options.input.deletingLastPathComponent())
         webView?.callAsyncJavaScript(
-            "window.mdv.render(markdown, { baseURL: base })",
-            arguments: ["markdown": text, "base": base],
+            "window.mdv.render(markdown, options)",
+            arguments: ["markdown": text, "options": folder],
             in: nil,
             in: .page,
             completionHandler: nil

@@ -38,18 +38,29 @@ struct MarkdownViewerApp: App {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        // "Check for Updates…" opens this window, so the Window menu need not.
+        .commandsRemoved()
 
         DocumentGroup(newDocument: MarkdownDocument()) { file in
-            DocumentContentView(text: file.$document.text, fileURL: file.fileURL)
+            DocumentContentView(text: file.$document.text, format: file.$document.format, fileURL: file.fileURL)
         }
         .defaultSize(width: 1280, height: 820)
         // SwiftUI gives ⌘N only to the first scene, which is the scratch pad.
         .keyboardShortcut("n", modifiers: .command)
         .commands {
+            // Find, spelling and transformations for the editor. It
+            // turns the substitutions off: they would change Markdown.
+            TextEditingCommands()
+            ScratchPadCommands()
             ViewModeCommands()
+            TextSizeCommands()
+            PaperCommands()
             UpdateCommands()
             CommandGroup(replacing: .help) {
                 Button("Markdown Feature Tour") { FeatureTour.open() }
+                Divider()
+                Link("Markdown Viewer Website", destination: ProjectLinks.website)
+                Link("Report a Problem…", destination: ProjectLinks.problems)
             }
         }
     }
@@ -71,11 +82,12 @@ struct UpdateCommands: Commands {
 /// An opened file takes the place of an empty launch scratch pad.
 private struct DocumentContentView: View {
     @Binding var text: SourceText
+    @Binding var format: TextFormat
     let fileURL: URL?
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        ContentView(text: $text, baseDirectory: fileURL?.deletingLastPathComponent(), fileURL: fileURL)
+        ContentView(text: $text, format: $format, baseDirectory: fileURL?.deletingLastPathComponent(), fileURL: fileURL)
             .onAppear(perform: dismissEmptyScratchPad)
             .onChange(of: fileURL) { dismissEmptyScratchPad() }
     }
@@ -83,23 +95,77 @@ private struct DocumentContentView: View {
     private func dismissEmptyScratchPad() {
         // Wait for a real file to open successfully. New untitled documents
         // and a cancelled Open panel should leave the scratch pad alone.
-        guard !SessionRecovery.shared.isRestoring, fileURL != nil, ScratchPadStore.shared.text.isEmpty else { return }
+        // One that has something to tell stays, too.
+        let pad = ScratchPadStore.shared
+        guard !SessionRecovery.shared.isRestoring, fileURL != nil, pad.text.isEmpty, !pad.hasMessage else { return }
+        // Nor may it close under a panel, which would then never be answered.
+        guard !SessionRecovery.shared.scratchPadHasPanel else { return }
         dismissWindow(id: ScratchPadView.windowID)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SheetGuard.install()
+        FindMenu.install()
+        ComposingTextView.endCompositionsBeforeCommands()
+        WindowKeys.listen()
         Task {
             await SessionRecovery.shared.restoreIfNeeded()
             UpdateController.shared.launch()
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { SessionRecovery.shared.removeBackup() }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // An update quits the app: the text is in the session snapshot, and a
+        // question would hold the update up until it is cancelled.
+        if SessionRecovery.shared.installationPrepared { return .terminateNow }
+        // The documents have been saved or asked already, without text that was
+        // still being composed. SwiftUI hands that over after this event,
+        // so the app quits once more then. Nothing may wait for a document here:
+        // its last save can still need the main thread.
+        if waitsToQuit { return .terminateCancel }
+        let gotText = !ComposingTextView.endCompositionsBeforeQuitting().isEmpty
+        if gotText, !quitsAgain {
+            quitsAgain = true
+            waitsToQuit = true
+            // Not at once: SwiftUI can need more than one turn of the run loop.
+            let again = Timer(timeInterval: 0.2, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    self.waitsToQuit = false
+                    NSApp.terminate(nil)
+                    self.quitsAgain = false
+                }
+            }
+            RunLoop.main.add(again, forMode: .common)
+            return .terminateCancel
+        }
+        return ScratchPadStore.shared.confirmQuit() ? .terminateNow : .terminateCancel
+    }
+
+    private var quitsAgain = false
+    /// The second try comes in a moment.
+    private var waitsToQuit = false
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ScratchPadStore.shared.saveNow()
+        SessionRecovery.shared.removeBackup()
+    }
 
     /// The scratch pad is the launch window; never add an untitled document.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+}
+
+/// File > Save Scratch Pad as File…, which File > Save does there as well.
+struct ScratchPadCommands: Commands {
+    @FocusedValue(\.canExportScratchPad) private var canExport
+
+    var body: some Commands {
+        CommandGroup(before: .saveItem) {
+            Button("Save Scratch Pad as File…") { ScratchPadStore.shared.saveAsFile() }
+                .disabled(canExport != true)
+        }
+    }
 }
 
 /// View menu items mirroring the segmented control, with ⌘1 / ⌘2 / ⌘3.
@@ -108,38 +174,12 @@ struct ViewModeCommands: Commands {
 
     var body: some Commands {
         CommandGroup(before: .toolbar) {
-            ForEach(ViewMode.allCases) { mode in
-                Button(mode.title) {
-                    withAnimation(.smooth(duration: 0.35)) { viewMode?.wrappedValue = mode }
-                }
-                .keyboardShortcut(mode.shortcut, modifiers: .command)
-                .disabled(viewMode == nil)
-            }
+            ViewModePicker(mode: viewMode)
             Divider()
         }
     }
 }
 
 extension FocusedValues {
-    @Entry var viewMode: Binding<ViewMode>?
-}
-
-enum FeatureTour {
-    /// Opens a writable copy of the bundled sample that exercises every
-    /// GitHub Markdown feature the preview supports.
-    static func open() {
-        guard let source = Bundle.main.url(forResource: "Feature Tour", withExtension: "md", subdirectory: "Samples") else { return }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "MarkdownViewerSamples", directoryHint: .isDirectory)
-        try? FileManager.default.removeItem(at: directory)
-        do {
-            try FileManager.default.copyItem(at: source.deletingLastPathComponent(), to: directory)
-        } catch {
-            NSSound.beep()
-            return
-        }
-        NSDocumentController.shared.openDocument(
-            withContentsOf: directory.appending(path: "Feature Tour.md"),
-            display: true
-        ) { _, _, _ in }
-    }
+    @Entry var viewMode: ViewMode?
 }

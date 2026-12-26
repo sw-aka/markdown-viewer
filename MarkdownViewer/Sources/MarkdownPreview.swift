@@ -13,18 +13,30 @@ struct MarkdownPreview: NSViewRepresentable {
     let baseDirectory: URL?
     let scrollSync: ScrollSync
     let syncEnabled: Bool
+    var textScale = 1.0
     /// False while the preview is collapsed (Source mode): it then gives up focus.
     var isActive = true
+    /// True in Preview-only mode: the page takes focus when shown.
+    var takesFocus = false
+    var finder: PreviewFinder?
+    var watch: PreviewWatch?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(LocalSchemeHandler(), forURLScheme: LocalSchemeHandler.scheme)
+        configuration.setURLSchemeHandler(context.coordinator.files, forURLScheme: LocalSchemeHandler.scheme)
         configuration.userContentController.add(WeakMessageHandler(context.coordinator), name: "mdv")
         configuration.preferences.isElementFullscreenEnabled = false
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        // Tab reaches links, copy buttons and diagram controls.
+        configuration.preferences.tabFocusesLinks = true
+
+        let webView = PreviewWebView(frame: .zero, configuration: configuration)
+        webView.isReachable = isActive
+        webView.pageZoom = TextSize.clamped(textScale)
+        webView.finder = finder
+        finder?.webView = webView
         webView.navigationDelegate = context.coordinator
         webView.isInspectable = true
         webView.allowsMagnification = true
@@ -36,26 +48,50 @@ struct MarkdownPreview: NSViewRepresentable {
             coordinator?.scroll(toLine: line)
         }
 
-        webView.load(URLRequest(url: URL(string: "mdv://app/index.html")!))
+        webView.load(URLRequest(url: LocalSchemeHandler.page))
+        if let watch { context.coordinator.start(watch, markdown: markdown.string, baseDirectory: baseDirectory) }
         context.coordinator.update(markdown: markdown.string, baseDirectory: baseDirectory)
         return webView
     }
 
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.end()
+        webView.navigationDelegate = nil
+        webView.endProcess()
+        webView.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
+        (webView as? PreviewWebView)?.isReachable = isActive
+        let zoom = TextSize.clamped(textScale)
+        if webView.pageZoom != zoom { webView.pageZoom = zoom }
         if !isActive {
             DispatchQueue.main.async { [weak webView] in
                 guard let webView, let window = webView.window,
                       let responder = window.firstResponder as? NSView, responder.isDescendant(of: webView) else { return }
                 window.makeFirstResponder(nil)
             }
+        } else if takesFocus, !context.coordinator.hadFocusRequest {
+            DispatchQueue.main.async { [weak webView] in
+                guard let webView else { return }
+                webView.window?.makeFirstResponder(webView)
+            }
         }
+        context.coordinator.hadFocusRequest = takesFocus
         context.coordinator.update(markdown: markdown.string, baseDirectory: baseDirectory)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var parent: MarkdownPreview
+        var parent: MarkdownPreview {
+            didSet {
+                // The page was hidden: it goes to where the reader is in the editor.
+                if parent.isActive, !oldValue.isActive, let line = parent.scrollSync.line { move(toLine: line) }
+            }
+        }
         weak var webView: WKWebView?
+        let files = LocalSchemeHandler()
+        var hadFocusRequest = false
 
         private var isReady = false
         private var renderedMarkdown: String?
@@ -68,9 +104,76 @@ struct MarkdownPreview: NSViewRepresentable {
         private var crashes = CrashLimit()
         /// The current text keeps crashing the page: a notice is shown instead.
         private var isStopped = false
+        /// The page's process ended even with the notice. An edit starts it again.
+        private var isGone = false
+        /// The page gets one text at a time. While it is busy only the newest
+        /// one waits, not one for every key.
+        private var isRendering = false
+        private var renderNumber = 0
+        /// The page starts at its top after a crash, the reader was elsewhere.
+        private var returnsToLine = false
 
         init(_ parent: MarkdownPreview) {
             self.parent = parent
+            super.init()
+            // Pictures are changed in other apps.
+            NotificationCenter.default.addObserver(self, selector: #selector(showChangedFiles), name: NSApplication.didBecomeActiveNotification, object: nil)
+        }
+
+        /// Asks the page again and again whether it still answers.
+        private var watching: Task<Void, Never>?
+        /// The web view is gone, or another one has taken over.
+        private var hasEnded = false
+
+        func end() {
+            hasEnded = true
+            watching?.cancel()
+        }
+
+        /// Sleep of the Mac does not count.
+        private var asked: SuspendingClock.Instant?
+
+
+        func start(_ watch: PreviewWatch, markdown: String, baseDirectory: URL?) {
+            if watch.number > 0 { returnsToLine = true }
+            if watch.isStopped {
+                isStopped = true
+                renderedMarkdown = markdown
+                renderedBase = baseDirectory
+            }
+            watching = Task { [weak self, weak watch] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(3), tolerance: .seconds(1))
+                    guard !Task.isCancelled, let self, let watch else { return }
+                    ask(watch)
+                }
+            }
+        }
+
+        private func ask(_ watch: PreviewWatch) {
+            if let asked {
+                if asked.duration(to: .now) >= PreviewWatch.patience { watch.isSlow = true }
+                return
+            }
+            guard isReady, let webView else { return }
+            asked = .now
+            // Also called when the page's process ends.
+            webView.evaluateJavaScript("0") { [weak self, weak watch] _, _ in
+                guard let self, !hasEnded else { return }
+                asked = nil
+                watch?.isSlow = false
+            }
+        }
+
+        @objc private func showChangedFiles() {
+            files.lookForChanges { [weak self] in
+                guard let self, !isStopped else { return }
+                if pendingMarkdown == nil {
+                    pendingMarkdown = renderedMarkdown
+                    pendingBase = renderedBase
+                }
+                flush()
+            }
         }
 
         func update(markdown: String, baseDirectory: URL?) {
@@ -81,6 +184,10 @@ struct MarkdownPreview: NSViewRepresentable {
             guard !markdown.isSameText(as: latest) || baseDirectory != latestBase else { return }
             pendingMarkdown = markdown
             pendingBase = baseDirectory
+            if isGone, let webView {
+                isGone = false
+                load(webView)
+            }
             guard isReady else { return }
             // Render the first change immediately, then coalesce rapid typing.
             debounce?.cancel()
@@ -93,30 +200,49 @@ struct MarkdownPreview: NSViewRepresentable {
         }
 
         private func flush() {
-            guard isReady, webView != nil, let markdown = pendingMarkdown else { return }
+            guard !hasEnded, isReady, !isRendering, webView != nil, let markdown = pendingMarkdown else { return }
             let base = pendingBase
             renderedMarkdown = markdown
             renderedBase = base
             pendingMarkdown = nil
             isStopped = false
+            if parent.watch?.isStopped == true { parent.watch?.isStopped = false }
             render(markdown, base: base)
         }
 
         private func render(_ markdown: String, base: URL?) {
-            var options: [String: Any] = [:]
-            if let base { options["baseURL"] = LocalSchemeHandler.documentURL(for: base, isDirectory: true).absoluteString }
-            webView?.callAsyncJavaScript(
-                "window.mdv.render(markdown, options)",
-                arguments: ["markdown": markdown, "options": options],
-                in: nil,
-                in: .page,
-                completionHandler: nil
-            )
+            renderNumber += 1
+            let number = renderNumber
+            isRendering = true
+            Task { [weak self] in
+                var options = await LocalSchemeHandler.folderOptions(for: base)
+                guard let self, number == renderNumber else { return }
+                options["versions"] = files.versions
+                options["showsEnd"] = showsEnd
+                webView?.callAsyncJavaScript(
+                    // Without "return", so this does not wait for the diagrams.
+                    "window.mdv.render(markdown, options)",
+                    arguments: ["markdown": markdown, "options": options],
+                    in: nil,
+                    in: .page
+                ) { [weak self] _ in
+                    // Also called when the page's process ends.
+                    guard let self, number == renderNumber else { return }
+                    isRendering = false
+                    flush()
+                }
+            }
         }
 
         func scroll(toLine line: Double) {
-            guard parent.syncEnabled, isReady else { return }
-            webView?.callAsyncJavaScript("window.mdv.scrollToLine(line)", arguments: ["line": line], in: nil, in: .page, completionHandler: nil)
+            if parent.syncEnabled { move(toLine: line) }
+        }
+
+        private var showsEnd: Bool { parent.syncEnabled && parent.scrollSync.isWritingAtEnd?() == true }
+
+        private func move(toLine line: Double) {
+            guard isReady else { return }
+            webView?.callAsyncJavaScript("window.mdv.scrollToLine(line, showsEnd)", arguments: ["line": line, "showsEnd": showsEnd], in: nil, in: .page, completionHandler: nil)
         }
 
         // MARK: Messages from the page
@@ -127,6 +253,7 @@ struct MarkdownPreview: NSViewRepresentable {
             switch type {
             case "ready":
                 isReady = true
+                isRendering = false
                 if pendingMarkdown == nil, isStopped {
                     render("> [!WARNING]\n> The preview stopped because this document needs too much memory or time. Edit it to try again.", base: nil)
                     return
@@ -139,9 +266,15 @@ struct MarkdownPreview: NSViewRepresentable {
                 renderedMarkdown = nil
                 flush()
             case "rendered":
+                parent.finder?.pageDidRender()
                 if let webView { SessionRecovery.shared.restorePreview(in: webView) }
+                if returnsToLine, !isStopped {
+                    returnsToLine = false
+                    if let line = parent.scrollSync.line { move(toLine: line) }
+                }
             case "scroll":
-                guard parent.syncEnabled, let line = PageValue.number(body["line"], in: PageValue.lines) else { break }
+                // Only a visible page is scrolled by the reader.
+                guard parent.isActive, let line = PageValue.number(body["line"], in: PageValue.lines) else { break }
                 let isScheduled = reportedLine != nil
                 reportedLine = line
                 guard !isScheduled else { break }
@@ -150,7 +283,7 @@ struct MarkdownPreview: NSViewRepresentable {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let line = reportedLine else { return }
                     reportedLine = nil
-                    if parent.syncEnabled { parent.scrollSync.previewDidScroll(toLine: line) }
+                    if parent.isActive { parent.scrollSync.previewDidScroll(toLine: line) }
                 }
             case "copy":
                 if let text = body["text"] as? String {
@@ -158,16 +291,14 @@ struct MarkdownPreview: NSViewRepresentable {
                     NSPasteboard.general.setString(text, forType: .string)
                 }
             case "open":
-                if let string = body["url"] as? String, string.utf8.count <= PageValue.longestURL,
-                   let url = URL(string: string) {
-                    open(url)
-                }
+                if let string = body["url"] as? String, let url = URL(string: string) { open(url) }
             default:
                 break
             }
         }
 
         private func open(_ url: URL) {
+            guard url.absoluteString.utf8.count <= PageValue.longestURL else { return }
             if let fileURL = LocalSchemeHandler.fileURL(for: url) {
                 openLocalFile(fileURL)
             } else if ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") {
@@ -180,8 +311,15 @@ struct MarkdownPreview: NSViewRepresentable {
         /// a link can never launch an app or script; anything else is revealed
         /// in Finder.
         private func openLocalFile(_ fileURL: URL) {
-            let resolved = fileURL.resolvingSymlinksInPath()
-            let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .isPackageKey, .contentTypeKey])
+            // Not on the main thread: the file can be on a disk that does not answer.
+            DispatchQueue.global(qos: .userInitiated).async {
+                let resolved = fileURL.resolvingSymlinksInPath()
+                let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .isPackageKey, .contentTypeKey, .fileSizeKey])
+                DispatchQueue.main.async { Self.openLocalFile(fileURL, resolved: resolved, values: values) }
+            }
+        }
+
+        private static func openLocalFile(_ fileURL: URL, resolved: URL, values: URLResourceValues?) {
             guard let values, values.isRegularFile == true, values.isPackage != true, let type = values.contentType else {
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])
                 return
@@ -195,7 +333,7 @@ struct MarkdownPreview: NSViewRepresentable {
             ]
             let openableTypes: [UTType] = [.image, .pdf, .plainText, .audiovisualContent]
             let ext = resolved.pathExtension.lowercased()
-            if markdownExtensions.contains(ext) {
+            if markdownExtensions.contains(ext), (values.fileSize ?? 0) <= LocalSchemeHandler.largestFile {
                 NSDocumentController.shared.openDocument(withContentsOf: fileURL, display: true) { _, _, _ in }
             } else if openableExtensions.contains(ext), openableTypes.contains(where: type.conforms(to:)),
                       ![.script, .executable, .application, .bundle, .package, .svg, .html].contains(where: type.conforms(to:)) {
@@ -227,10 +365,88 @@ struct MarkdownPreview: NSViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             isReady = false
+            returnsToLine = true
             // Showing a document that crashes the page every time would never end.
-            if crashes.isExceeded(byCrashAt: .now) { isStopped = true }
-            webView.reload()
+            if crashes.isExceeded(byCrashAt: .now) {
+                if isStopped, pendingMarkdown == nil {
+                    isGone = true
+                    return
+                }
+                isStopped = true
+                parent.watch?.isStopped = true
+            }
+            load(webView)
         }
+
+        private func load(_ webView: WKWebView) {
+            // Not reload(): that does nothing if the page has never appeared.
+            webView.load(URLRequest(url: LocalSchemeHandler.page))
+        }
+    }
+}
+
+extension WKWebView {
+    /// For a web view that is not needed any more. Without this the process of
+    /// a page that hangs goes on. WebKit has no public way for it.
+    func endProcess() {
+        let end = Selector(("_killWebContentProcessAndResetState"))
+        if responds(to: end) { perform(end) }
+    }
+}
+
+/// Gives the find commands to the preview's own bar. WebKit has none on macOS.
+final class PreviewWebView: WKWebView {
+    weak var finder: PreviewFinder?
+
+    /// False while the pane is collapsed: it then leaves the Tab order. Hiding
+    /// the view instead would make WebKit stop drawing diagrams.
+    var isReachable = true
+    override var canBecomeKeyView: Bool { isReachable && super.canBecomeKeyView }
+
+    private var hasFocus: Bool {
+        (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
+    }
+
+    /// The key window asks all its views before the menu bar, so this also works
+    /// while the search field, a toolbar button or nothing has the focus.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, let finder, finder.accepts(pageHasFocus: hasFocus),
+           // The same letter as in the menu bar on every keyboard layout.
+           let key = event.characters(byApplyingModifiers: .command),
+           let command = PreviewFinder.command(key: key, modifiers: event.modifierFlags) {
+            finder.perform(command)
+            return true
+        }
+        // WebKit would ask the page first. The page has no use for these keys,
+        // and one that hangs would keep the menu bar from getting them.
+        let isTab = event.keyCode == 48 // With Control: the next tab.
+        if event.modifierFlags.contains(.command) || isTab && event.modifierFlags.contains(.control) { return false }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, let finder, finder.isShown { finder.close() } else { super.keyDown(with: event) }
+    }
+
+    // Edit > Find, chosen with the pointer while the page has the focus.
+
+    private func command(of item: NSValidatedUserInterfaceItem) -> PreviewFinder.Command? {
+        switch NSTextFinder.Action(rawValue: item.tag) {
+        case .showFindInterface: .open
+        case .nextMatch: .next
+        case .previousMatch: .previous
+        default: nil
+        }
+    }
+
+    override func performTextFinderAction(_ sender: Any?) {
+        guard let item = sender as? NSValidatedUserInterfaceItem, let command = command(of: item) else { return }
+        finder?.perform(command)
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard item.action == #selector(performTextFinderAction(_:)) else { return super.validateUserInterfaceItem(item) }
+        return finder != nil && command(of: item) != nil
     }
 }
 
@@ -276,6 +492,7 @@ private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
 /// Serves bundled renderer files and local document assets over `mdv:`.
 final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "mdv"
+    static let page = URL(string: "mdv://app/index.html")!
 
     static func documentURL(for fileURL: URL, isDirectory: Bool) -> URL {
         var components = URLComponents()
@@ -288,9 +505,57 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
         return components.url!
     }
 
+    /// Where the page finds the files a document names: relative ones, and ones
+    /// from "/", which on GitHub is the top folder of the repository.
+    static func folderOptions(for base: URL?) async -> [String: Any] {
+        guard let base else { return [:] }
+        // Looked up again now and then: "git init" can come later.
+        if folders[base].map({ $0.time.duration(to: .now) > .seconds(10) }) ?? true { search(base) }
+        // A disk that does not answer must not hold up the text for long.
+        let deadline = ContinuousClock.now + searchLimit
+        while folders[base] == nil, ContinuousClock.now < deadline {
+            guard (try? await Task.sleep(for: .milliseconds(5))) != nil else { break }
+        }
+        // The next change of the text need not wait again.
+        if folders[base] == nil { folders[base] = (nil, .now) }
+        var options = ["baseURL": documentURL(for: base, isDirectory: true).absoluteString]
+        if let root = folders[base]?.root { options["rootURL"] = documentURL(for: root, isDirectory: true).absoluteString }
+        return options
+    }
+
+    private static var folders: [URL: (root: URL?, time: ContinuousClock.Instant)] = [:]
+    private static var searching: Set<URL> = []
+    static let searchLimit = Duration.seconds(1)
+    /// Replaced in checks, which have no disk that does not answer.
+    static var findRepository: @Sendable (URL) -> URL? = { LocalSchemeHandler.repositoryFolder(of: $0) }
+
+    private static func search(_ base: URL) {
+        guard searching.insert(base).inserted else { return }
+        let find = findRepository
+        DispatchQueue.global(qos: .userInitiated).async {
+            let root = find(base)
+            DispatchQueue.main.async {
+                searching.remove(base)
+                folders[base] = (root, .now)
+            }
+        }
+    }
+
+    nonisolated private static func repositoryFolder(of folder: URL) -> URL? {
+        var folder = folder.standardizedFileURL
+        while folder.pathComponents.count > 1 {
+            // A file in worktrees and submodules.
+            if FileManager.default.fileExists(atPath: folder.appending(path: ".git").path(percentEncoded: false)) { return folder }
+            folder.deleteLastPathComponent()
+        }
+        return nil
+    }
+
     static func fileURL(for url: URL) -> URL? {
         guard url.scheme == scheme, url.host == "doc" else { return nil }
-        return URL(filePath: url.path(percentEncoded: false))
+        // Empty if the encoded name is not UTF-8. That would be the current folder.
+        let path = url.path(percentEncoded: false)
+        return path.isEmpty ? nil : URL(filePath: path)
     }
 
     private static let rendererRoot = Bundle.main.resourceURL!.appending(path: "Renderer", directoryHint: .isDirectory)
@@ -313,6 +578,51 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Requests that WebKit still waits for. It forbids answering any other.
     private var waiting: [ObjectIdentifier: Request] = [:]
     private var lastNumber = 0
+    static let mostWaiting = 10_000
+
+    /// The document's files as they were when the page got them, by address.
+    private var states: [String: String] = [:]
+    /// How often a file has changed since. The renderer adds it to the address.
+    private(set) var versions: [String: Int] = [:]
+    private var isLooking = false
+
+    /// Calls `found` if a file that the page has asked for is another one now.
+    func lookForChanges(_ found: @escaping @MainActor () -> Void) {
+        let old = states
+        guard !isLooking, !old.isEmpty else { return }
+        isLooking = true
+        documentFiles.addOperation { [weak self] in
+            let new = old.keys.reduce(into: [String: String]()) { new, address in
+                new[address] = URL(string: address).map(Self.state(of:))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isLooking = false
+                // The page can have asked for a file again meanwhile.
+                let changed = new.filter { old[$0.key] != $0.value && old[$0.key] == self.states[$0.key] }
+                self.states.merge(changed) { $1 }
+                for address in changed.keys { self.versions[address, default: 0] += 1 }
+                if !changed.isEmpty { found() }
+            }
+        }
+    }
+
+    /// Tells one version of a file from another. Empty if there is no file.
+    nonisolated private static func state(of address: URL) -> String {
+        var info = stat()
+        guard stat(address.path(percentEncoded: false), &info) == 0 else { return "" }
+        return "\(info.st_ino) \(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec)"
+    }
+
+    private static func address(_ url: URL) -> String {
+        String(url.absoluteString.prefix { $0 != "?" && $0 != "#" })
+    }
+
+    /// WebKit does not stop the requests of a view that goes away.
+    deinit {
+        documentFiles.cancelAllOperations()
+        rendererFiles.cancelAllOperations()
+    }
 
     private static func reader() -> OperationQueue {
         let queue = OperationQueue()
@@ -322,7 +632,8 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let fileURL = resolve(url) else {
+        // Every request that waits takes memory. No document shows so many files.
+        guard waiting.count < Self.mostWaiting, let url = task.request.url, let fileURL = resolve(url) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
@@ -330,10 +641,12 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
         lastNumber += 1
         let number = lastNumber
         let read = BlockOperation { [weak self] in
+            // Before the file is read: a change meanwhile is found later.
+            let state = Self.state(of: fileURL)
             let data = Self.contents(of: fileURL)
             // Waits until the page has the data, so that no more than a few
             // files are in memory at a time.
-            DispatchQueue.main.sync { self?.finish(id, number: number, url: url, fileURL: fileURL, data: data) }
+            DispatchQueue.main.sync { self?.finish(id, number: number, url: url, fileURL: fileURL, state: state, data: data) }
         }
         waiting[id] = Request(task: task, number: number, read: read)
         (url.host == "app" ? rendererFiles : documentFiles).addOperation(read)
@@ -343,9 +656,10 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
         waiting.removeValue(forKey: ObjectIdentifier(task))?.read.cancel()
     }
 
-    private func finish(_ id: ObjectIdentifier, number: Int, url: URL, fileURL: URL, data: Data?) {
+    private func finish(_ id: ObjectIdentifier, number: Int, url: URL, fileURL: URL, state: String, data: Data?) {
         guard let task = waiting[id]?.task, waiting[id]?.number == number else { return }
         waiting[id] = nil
+        if url.host == "doc" { states[Self.address(url)] = state }
         guard let data else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
@@ -400,7 +714,8 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
             guard candidate.path.hasPrefix(Self.rendererRoot.standardizedFileURL.path + "/") else { return nil }
             return candidate
         case "doc":
-            return Self.fileURL(for: url)?.standardizedFileURL
+            // As it is: to standardize a path, macOS can ask the disk.
+            return Self.fileURL(for: url)
         default:
             return nil
         }

@@ -72,7 +72,8 @@ final class UpdateController: NSObject {
     }
 
     func checkFromMenu() {
-        guard !hasUpdate, !hasPendingDownload else { return }
+        // Nobody needs the same answer twice, but a day later there may be another.
+        if hasUpdate, let lastChecked, lastChecked.timeIntervalSinceNow > -86_400 { return }
         check()
     }
 
@@ -130,6 +131,10 @@ final class UpdateController: NSObject {
                 let candidate = releases.compactMap { $0.candidate(repository: repository, channel: selectedChannel, assetBase: assetBase) }
                     .filter { AppVersion($0.version)! > current }
                     .max { AppVersion($0.version)! < AppVersion($1.version)! }
+                if candidate == nil, let newest = releases.compactMap({ $0.version(for: selectedChannel) }).max(), newest > current {
+                    let number = newest.components.map(String.init).joined(separator: ".")
+                    throw UpdateError.configuration("Version \(number) is out, but this app cannot download it. Please get it from the website.")
+                }
                 lastChecked = Date()
                 release = candidate
                 phase = candidate == nil ? .upToDate : .available
@@ -138,7 +143,7 @@ final class UpdateController: NSObject {
                 // Changing channel invalidates the previous result.
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                fail(error.localizedDescription)
+                fail(error)
             }
         }
     }
@@ -147,7 +152,7 @@ final class UpdateController: NSObject {
         guard phase == .available, release != nil else { return }
         guard let publicKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
               Data(base64Encoded: publicKey)?.count == 32 else {
-            fail("This build has no update verification key. Install a signed release build to enable automatic installation.")
+            fail("This copy cannot update itself. Download the latest version from the website.")
             return
         }
         let userDriver = UpdateUserDriver(controller: self)
@@ -163,7 +168,7 @@ final class UpdateController: NSObject {
         do {
             try sparkle.start()
             sparkle.checkForUpdates()
-        } catch { fail(error.localizedDescription) }
+        } catch { fail(error) }
     }
 
     func installAndRestart() {
@@ -206,6 +211,13 @@ final class UpdateController: NSObject {
         message = ""
     }
 
+    /// Sparkle keeps what to do about an error apart from the error, for
+    /// example when the app runs from Downloads or a disk image.
+    func fail(_ error: any Error) {
+        let wayOut = (error as NSError).localizedRecoverySuggestion
+        fail([error.localizedDescription, wayOut].compactMap { $0 }.joined(separator: " "))
+    }
+
     func fail(_ text: String) {
         driver?.cancelPendingInstallation()
         phase = .failed
@@ -246,12 +258,13 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
         if let choice = installationChoice {
             installationChoice = nil
             choice.resume(returning: .install)
-        } else if let askToQuitAgain {
-            // The installer already waits for the app to quit.
+        } else {
+            // The installer was already told to go on. It waits for the app to
+            // quit, or will ask for that as soon as it has started.
             Task {
                 guard await saveSession() else { return }
                 watchForRefusedQuit()
-                askToQuitAgain()
+                askToQuitAgain?()
             }
         }
     }
@@ -281,7 +294,8 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
     private func watchForRefusedQuit() {
         quitWatch?.cancel()
         quitWatch = Task { [weak self, quitTimeout] in
-            try? await Task.sleep(for: quitTimeout)
+            // Time asleep does not count, or waking up would end the wait.
+            try? await Task.sleep(for: quitTimeout, clock: .suspending)
             guard !Task.isCancelled, let controller = self?.current, controller.phase == .installing else { return }
             controller.keepWaiting("Markdown Viewer could not quit. Close any open dialogs, then try again.")
         }
@@ -313,8 +327,8 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
     }
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
-    func showUpdateNotFoundWithError(_ error: any Error) async { current?.fail(error.localizedDescription) }
-    func showUpdaterError(_ error: any Error) async { current?.fail(error.localizedDescription) }
+    func showUpdateNotFoundWithError(_ error: any Error) async { current?.fail(error) }
+    func showUpdaterError(_ error: any Error) async { current?.fail(error) }
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
         guard let controller = current else { return cancellation() }
         cancel = cancellation

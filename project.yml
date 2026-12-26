@@ -33,6 +33,10 @@ targets:
       - path: MarkdownViewer/Sources
       - path: LICENSE
         buildPhase: resources
+      - path: LICENSE-EXCEPTION.md
+        buildPhase: resources
+      - path: THIRD-PARTY-NOTICES.txt
+        buildPhase: resources
       - path: MarkdownViewer/Resources/Renderer
         type: folder
         buildPhase: resources
@@ -46,6 +50,13 @@ targets:
         MDVUpdateRepository: $(UPDATE_REPOSITORY)
         MDVBuildChannel: $(UPDATE_CHANNEL)
         SUPublicEDKey: $(UPDATE_PUBLIC_KEY)
+        NSLocalNetworkUsageDescription: Markdown Viewer looks for printers on your network when you print.
+        # macOS asks once for each of these places when a document there names a file.
+        NSDesktopFolderUsageDescription: Markdown Viewer shows pictures and opens linked files that are next to your document.
+        NSDocumentsFolderUsageDescription: Markdown Viewer shows pictures and opens linked files that are next to your document.
+        NSDownloadsFolderUsageDescription: Markdown Viewer shows pictures and opens linked files that are next to your document.
+        NSRemovableVolumesUsageDescription: Markdown Viewer shows pictures and opens linked files that are next to your document.
+        NSNetworkVolumesUsageDescription: Markdown Viewer shows pictures and opens linked files that are next to your document.
         SUEnableAutomaticChecks: false
         SUAutomaticallyUpdate: false
         SUVerifyUpdateBeforeExtraction: true

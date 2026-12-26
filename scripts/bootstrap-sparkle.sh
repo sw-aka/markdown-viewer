@@ -7,7 +7,9 @@ cache="build/dependencies/Sparkle-$version"
 archive="$cache.tar.xz"
 if [[ ! -f "$archive" ]]; then
   mkdir -p build/dependencies
-  curl --fail --location --retry 3 "https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz" -o "$archive"
+  # An interrupted download must not be mistaken for the archive next time.
+  curl --fail --location --retry 3 "https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz" -o "$archive.part"
+  mv "$archive.part" "$archive"
 fi
 printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -
 mkdir -p "$cache"

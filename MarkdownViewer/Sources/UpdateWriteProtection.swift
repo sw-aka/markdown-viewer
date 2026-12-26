@@ -8,8 +8,8 @@ nonisolated enum UpdateWriteProtection {
     private static let state = Mutex(false)
     static var isActive: Bool { state.withLock { $0 } }
     static func setActive(_ active: Bool) { state.withLock { $0 = active } }
-    static func dataForWrite(text: String, existing: Data?) -> Data {
+    static func dataForWrite(_ data: @autoclosure () throws -> Data, existing: Data?) rethrows -> Data {
         if isActive, let existing { return existing }
-        return Data(text.utf8)
+        return try data()
     }
 }

@@ -4,7 +4,8 @@ import SwiftUI
 ///
 /// Click a segment and the glass thumb slides over to it. Press and drag and
 /// the thumb follows the pointer, swelling into a clear glass lens, then snaps
-/// to the nearest segment when released.
+/// to the nearest segment when released. The arrow keys move the selection
+/// while the control has keyboard focus.
 struct GlassSegmentedControl<Value: Hashable>: View {
     struct Segment: Identifiable {
         let value: Value
@@ -16,20 +17,25 @@ struct GlassSegmentedControl<Value: Hashable>: View {
     @Binding var selection: Value
     let segments: [Segment]
 
+    var showsIcons = true
     var segmentWidth: CGFloat = 118
     var height: CGFloat = 32
+    var willSelectWithArrowKey: (Value) -> Void = { _ in }
     private let inset: CGFloat = 3
 
     /// Transient press/drag state. `@GestureState` resets on its own when the
     /// gesture ends or is cancelled (e.g. the window loses key mid-drag).
     @GestureState private var press: Press?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private struct Press: Equatable {
         /// Thumb centre (in track coordinates) while it follows the pointer.
         var center: CGFloat?
     }
 
+    private var isSwollen: Bool { isPressed && !reduceMotion }
     private var isPressed: Bool { press != nil }
     private var dragCenter: CGFloat? { press?.center }
 
@@ -69,6 +75,17 @@ struct GlassSegmentedControl<Value: Hashable>: View {
         .glassEffect(.regular.tint(trackTint), in: .capsule)
         .contentShape(.capsule)
         .gesture(dragGesture)
+        // Like a native segmented control: reached with Tab when keyboard
+        // navigation is on, and a click leaves the focus in the editor.
+        .contentShape(.focusEffect, .capsule)
+        .focusable(interactions: .activate)
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: moveSelection(by: -1)
+            case .right: moveSelection(by: 1)
+            default: break
+            }
+        }
         .accessibilityRepresentation {
             Picker("View", selection: $selection) {
                 ForEach(segments) { segment in
@@ -77,6 +94,13 @@ struct GlassSegmentedControl<Value: Hashable>: View {
             }
             .pickerStyle(.segmented)
         }
+    }
+
+    private func moveSelection(by step: Int) {
+        let index = selectedIndex + step
+        guard segments.indices.contains(index) else { return }
+        willSelectWithArrowKey(segments[index].value)
+        selection = segments[index].value
     }
 
     private var trackTint: Color {
@@ -95,37 +119,43 @@ struct GlassSegmentedControl<Value: Hashable>: View {
             .frame(width: segmentWidth, height: height - inset * 2)
             .glassEffect(isPressed ? .clear.tint(thumbTint).interactive() : .regular.tint(thumbTint).interactive(), in: .capsule)
             .overlay {
-                // Fine highlight edge so the pill reads as raised glass.
-                Capsule()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(colorScheme == .dark ? 0.35 : 0.9), .white.opacity(colorScheme == .dark ? 0.08 : 0.3)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
+                if contrast == .increased {
+                    Capsule().strokeBorder(.primary, lineWidth: 1.5)
+                } else {
+                    // Fine highlight edge so the pill reads as raised glass.
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(colorScheme == .dark ? 0.35 : 0.9), .white.opacity(colorScheme == .dark ? 0.08 : 0.3)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                }
             }
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : (isPressed ? 0.18 : 0.12)), radius: isPressed ? 8 : 3, y: isPressed ? 3 : 1)
-            .scaleEffect(x: isPressed ? 1.10 : 1, y: isPressed ? 1.22 : 1)
+            .scaleEffect(x: isSwollen ? 1.10 : 1, y: isSwollen ? 1.22 : 1)
             .offset(x: thumbOffset)
-            .animation(dragCenter == nil ? .spring(response: 0.38, dampingFraction: 0.72) : .interactiveSpring(response: 0.18, dampingFraction: 0.86), value: thumbOffset)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isPressed)
+            .animation(reduceMotion ? nil : dragCenter == nil ? .spring(response: 0.38, dampingFraction: 0.72) : .interactiveSpring(response: 0.18, dampingFraction: 0.86), value: thumbOffset)
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isPressed)
             .allowsHitTesting(false)
     }
 
     private var labels: some View {
         HStack(spacing: 0) {
             ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
-                Label(segment.title, systemImage: segment.systemImage)
-                    .labelStyle(.titleAndIcon)
+                Group {
+                    if showsIcons { Label(segment.title, systemImage: segment.systemImage).labelStyle(.titleAndIcon) }
+                    else { Text(segment.title) }
+                }
                     .font(.system(size: 12, weight: index == highlightedIndex ? .semibold : .medium))
-                    .foregroundStyle(index == highlightedIndex ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(index == highlightedIndex ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(contrast == .increased ? 1 : 0.82)))
                     .lineLimit(1)
                     .frame(width: segmentWidth, height: height - inset * 2)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: highlightedIndex)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: highlightedIndex)
         .allowsHitTesting(false)
     }
 

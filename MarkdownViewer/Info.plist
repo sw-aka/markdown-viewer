@@ -41,8 +41,20 @@
 	<string>$(UPDATE_CHANNEL)</string>
 	<key>MDVUpdateRepository</key>
 	<string>$(UPDATE_REPOSITORY)</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Markdown Viewer shows pictures and opens linked files that are next to your document.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Markdown Viewer shows pictures and opens linked files that are next to your document.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Markdown Viewer shows pictures and opens linked files that are next to your document.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright (c) 2026 sw-aka. Licensed under AGPL-3.0-only.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Markdown Viewer looks for printers on your network when you print.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Markdown Viewer shows pictures and opens linked files that are next to your document.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Markdown Viewer shows pictures and opens linked files that are next to your document.</string>
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>

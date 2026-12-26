@@ -5,14 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <!-- Defense in depth: no script from anywhere but the bundle, no plugins, no
-     frames, no forms. Images may come from the web and local files (mdv:). -->
+     frames, no forms. Images and media may come from the web and local files
+     (mdv:). media-src has all of https: because raw <video> can name any server,
+     and because WebKit checks every redirect: videos on GitHub lead to S3. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' mdv: https: http: data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' mdv: https: http:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- Opening a document must not look up the hosts it links to, and image
+     servers learn nothing about the page. -->
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
 <title>Preview</title>
 <link rel="stylesheet" href="renderer.css">
 </head>
 <body class="mdv-empty">
 <article id="content" class="markdown-body" dir="auto"></article>
-<div class="mdv-placeholder">Nothing to preview</div>
+<div id="mdv-status" class="mdv-status" role="status"></div>
+<div id="mdv-target" class="mdv-target" dir="ltr" aria-hidden="true"></div>
+<div class="mdv-placeholder">Your formatted page appears here as you type</div>
 <script src="renderer.js"></script>
 </body>
 </html>

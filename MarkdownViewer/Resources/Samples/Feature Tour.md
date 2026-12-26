@@ -124,7 +124,7 @@ Plain fenced block with no language.
 Inline math like $E = mc^2$ and $`\sqrt{x^2 + y^2}`$ sits within text. Prices like $5 and $10 stay as text.
 
 $$
-\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+\int_{-\infty}^{\infty} e^{-x^2} dx = \sqrt{\pi}
 $$
 
 ```math

@@ -2196,9 +2196,50 @@ body.mdv-empty .mdv-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0 16px;
+  text-align: center;
   font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
   color: #59636e;
   pointer-events: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  body.mdv-empty .mdv-placeholder {
+    color: #9198a1;
+  }
+}
+
+/* Where a link leads, like the status line of a browser. */
+.mdv-target {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  z-index: 2000; /* Above the controls of a map. */
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 3px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  pointer-events: none;
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+  border: solid #818b98;
+  border-width: 1px 1px 0 0;
+  border-top-right-radius: 6px;
+}
+
+.mdv-target:empty {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .mdv-target {
+    color: #f0f6fc;
+    background: #151b23;
+    border-color: #7d8590;
+  }
 }
 
 /* highlight.js themes paint their own background; GitHub's code blocks use the
@@ -2209,7 +2250,13 @@ body.mdv-empty .mdv-placeholder {
   color: inherit;
 }
 
-/* Copy button shown on hover, like GitHub. */
+/* github.com sizes everything this way. Without it, the minimum height of a
+   code block with a copy button makes short blocks too tall. */
+.markdown-body pre {
+  box-sizing: border-box;
+}
+
+/* Copy button shown on hover, like GitHub, and on keyboard focus. */
 .markdown-body .highlight,
 .markdown-body .snippet-clipboard-content {
   position: relative;
@@ -2224,7 +2271,9 @@ body.mdv-empty .mdv-placeholder {
 }
 
 .markdown-body .highlight:hover .zeroclipboard-container,
-.markdown-body .snippet-clipboard-content:hover .zeroclipboard-container {
+.markdown-body .highlight:focus-within .zeroclipboard-container,
+.markdown-body .snippet-clipboard-content:hover .zeroclipboard-container,
+.markdown-body .snippet-clipboard-content:focus-within .zeroclipboard-container {
   opacity: 1;
 }
 
@@ -2257,6 +2306,56 @@ body.mdv-empty .mdv-placeholder {
   fill: var(--fgColor-success, #1a7f37);
 }
 
+/* A video on GitHub: the control, or the player, with the link beside it. */
+.markdown-body .mdv-video {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--borderColor-default, #d1d9e0);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body .mdv-video > video {
+  display: block;
+  width: 100%;
+  max-height: 640px;
+  border-radius: 6px;
+  background: #000000;
+}
+
+.markdown-body .mdv-video-load {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--borderColor-default, #d1d9e0);
+  border-radius: 6px;
+  background: var(--bgColor-muted, #f6f8fa);
+  color: var(--fgColor-default, #1f2328);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.markdown-body .mdv-video-load:hover {
+  background: var(--bgColor-neutral-muted, #818b981f);
+}
+
+.markdown-body .mdv-video-load .octicon {
+  fill: currentColor;
+}
+
+.markdown-body .mdv-video-note {
+  flex-basis: 100%;
+  color: var(--fgColor-muted, #59636e);
+}
+
 /* Mermaid, maps and STL viewers. */
 .markdown-body .mdv-enrich {
   margin-bottom: 16px;
@@ -2270,39 +2369,51 @@ body.mdv-empty .mdv-placeholder {
   width: 100%;
   overflow: hidden;
   min-height: 180px;
-  max-height: 640px;
+  display: grid;
+  align-items: center;
   cursor: grab;
   touch-action: none;
 }
 .markdown-body .mdv-diagram-viewport.mdv-dragging { cursor: grabbing; }
 .markdown-body .mdv-mermaid-diagram {
   width: 100%;
-  height: 100%;
   transform-origin: center;
 }
 .markdown-body .mdv-mermaid-diagram > svg {
   display: block;
+  margin: 0 auto;
+  /* Like on GitHub: smaller if the page is too narrow, but never enlarged. */
   width: 100% !important;
-  height: 100% !important;
-  max-width: none !important;
+  max-width: var(--mdv-diagram-width, 100%) !important;
+  height: auto !important;
 }
-.markdown-body .mdv-diagram-controls {
+.markdown-body .mdv-diagram-rail {
   position: absolute;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+/* Neither rail reaches the other group: that is 32px high at the top, and 104px
+   at the bottom. */
+.markdown-body .mdv-diagram-rail-top { top: 8px; bottom: 116px; }
+.markdown-body .mdv-diagram-rail-navigation { top: 44px; bottom: 8px; justify-content: flex-end; }
+.markdown-body .mdv-diagram-controls {
+  position: sticky;
   display: flex;
   gap: 4px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.15s ease;
 }
-.markdown-body .mdv-diagram-viewer:hover > .mdv-diagram-controls,
-.markdown-body .mdv-diagram-viewer:has(button:focus-visible) > .mdv-diagram-controls {
+.markdown-body .mdv-diagram-viewer:hover .mdv-diagram-controls,
+.markdown-body .mdv-diagram-viewer:has(button:focus-visible) .mdv-diagram-controls {
   opacity: 1;
   pointer-events: auto;
 }
-.markdown-body .mdv-diagram-top { top: 8px; right: 8px; }
+.markdown-body .mdv-diagram-top { top: 8px; align-self: flex-end; }
 .markdown-body .mdv-diagram-navigation {
   bottom: 8px;
-  right: 8px;
   display: grid;
   grid-template-areas: ". up in" "left reset right" ". down out";
 }
@@ -2322,8 +2433,6 @@ body.mdv-empty .mdv-placeholder {
 }
 .markdown-body .mdv-diagram-controls button:hover,
 .markdown-body .mdv-diagram-close:hover { color: var(--fgColor-default, #1f2328); }
-.markdown-body .mdv-diagram-controls button:focus-visible,
-.markdown-body .mdv-diagram-close:focus-visible { outline: 2px solid #0969da; outline-offset: 2px; }
 dialog.mdv-diagram-dialog {
   position: fixed;
   inset: 20px;
@@ -2340,15 +2449,39 @@ dialog.mdv-diagram-dialog {
 .mdv-diagram-dialog .mdv-diagram-top { display: none; }
 .mdv-diagram-dialog::backdrop { background: #0008; }
 .mdv-diagram-dialog .mdv-diagram-viewer,
-.mdv-diagram-dialog .mdv-diagram-viewport { height: 100%; max-height: none; min-height: 0; }
+.mdv-diagram-dialog .mdv-diagram-viewport,
+.mdv-diagram-dialog .mdv-mermaid-diagram { height: 100%; min-height: 0; }
+.markdown-body.mdv-diagram-dialog .mdv-mermaid-diagram > svg { max-width: none !important; height: 100% !important; }
 .markdown-body .mdv-diagram-close { position: absolute; top: 4px; right: 8px; }
 
 .markdown-body .mdv-map,
 .markdown-body .mdv-stl {
+  position: relative;
   height: 420px;
   border: 1px solid var(--borderColor-default, #d1d9e0);
   border-radius: 6px;
   overflow: hidden;
+}
+
+/* Its picture is let go while it is far from the window. */
+.markdown-body .mdv-stl canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.markdown-body .mdv-stl-reload {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 5px 12px;
+  border: 1px solid var(--borderColor-default, #d1d9e0);
+  border-radius: 6px;
+  background: var(--bgColor-muted, #f6f8fa);
+  color: var(--fgColor-default, #1f2328);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
 }
 
 .markdown-body .mdv-map table {
@@ -2358,10 +2491,35 @@ dialog.mdv-diagram-dialog {
 
 .markdown-body .mdv-error {
   padding: 16px;
-  border: 1px solid var(--borderColor-danger-muted, #ff818266);
+  border: 1px solid #ff818266;
   border-radius: 6px;
-  background: var(--bgColor-danger-muted, #ffebe9);
-  color: var(--fgColor-danger, #d1242f);
+  background: #ffebe9;
+  color: #d1242f;
+}
+
+/* github-markdown-css has no variables for these colours. */
+@media (prefers-color-scheme: dark) {
+  .markdown-body .mdv-error {
+    border-color: #f8514966;
+    background: #f851491a;
+    color: #f85149;
+  }
+}
+
+/* A picture of an older version of the text. Redrawing is mostly quicker than
+   this waits. */
+.markdown-body .mdv-enrich[data-stale] > :not(.mdv-error),
+.markdown-body .mdv-math[data-stale] > mjx-container {
+  opacity: 0.5;
+  transition: opacity 0.2s ease 0.4s;
+}
+
+.markdown-body .mdv-enrich > * + .mdv-error {
+  margin-top: 8px;
+}
+
+.markdown-body .mdv-error p {
+  margin: 8px 0 0;
 }
 
 .markdown-body .mdv-error pre {
@@ -2390,6 +2548,21 @@ dialog.mdv-diagram-dialog {
   margin: 0;
 }
 
+/* "$$x$$" in the middle of a sentence. */
+.markdown-body span.mdv-math[data-display="true"] {
+  display: inline-block;
+}
+
+/* Front matter that is not valid YAML. */
+.markdown-body .flash-error {
+  padding: 20px 16px;
+  margin-bottom: 16px;
+  color: var(--fgColor-default);
+  background: color-mix(in srgb, var(--fgColor-danger, #cf222e) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fgColor-danger, #cf222e) 40%, transparent);
+  border-radius: 6px;
+}
+
 /* Images marked for one colour scheme only (GitHub's #gh-*-mode-only). */
 @media (prefers-color-scheme: dark) {
   .markdown-body img[src$="#gh-light-mode-only"] {
@@ -2403,6 +2576,7 @@ dialog.mdv-diagram-dialog {
   }
 }
 
+.mdv-status,
 .markdown-body .sr-only {
   position: absolute;
   width: 1px;
@@ -2416,4 +2590,235 @@ dialog.mdv-diagram-dialog {
 
 .markdown-body markdown-accessiblity-table {
   display: block;
+}
+
+/* Keyboard focus. github-markdown-css covers links and checkboxes. */
+.markdown-body button:focus-visible,
+.markdown-body summary:focus-visible,
+.markdown-body [tabindex="0"]:focus-visible {
+  outline: 2px solid var(--fgColor-accent, #0969da);
+  outline-offset: 2px;
+}
+
+/* These clip what is outside their box. */
+.markdown-body pre[tabindex="0"]:focus-visible,
+.markdown-body table[tabindex="0"]:focus-visible,
+.markdown-body .mdv-math-display[tabindex="0"]:focus-visible,
+.markdown-body .mdv-map:focus-visible,
+.markdown-body .mdv-stl canvas:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A shape's outline would be the box around it. */
+.markdown-body .mdv-map path[tabindex="0"]:focus-visible {
+  outline: none;
+  stroke-width: 5px;
+}
+
+/* Mermaid can animate edges. */
+@media (prefers-reduced-motion: reduce) {
+  .markdown-body .mdv-mermaid-diagram *,
+  .markdown-body .zeroclipboard-container,
+  .markdown-body .mdv-diagram-controls {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Increase Contrast: GitHub's colours, moved to at least 7:1, and borders to
+   at least 3:1. Links get an underline, so that they differ by more than colour. */
+@media (prefers-contrast: more) {
+  .markdown-body {
+    --fgColor-muted: #454c54;
+    --fgColor-accent: #0349b4;
+    --borderColor-default: #818b98;
+    --borderColor-muted: #818b98;
+  }
+  .markdown-body a:not(.anchor) { text-decoration: underline; }
+  body.mdv-empty .mdv-placeholder { color: #454c54; }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  .markdown-body {
+    --fgColor-muted: #b7bdc8;
+    --fgColor-accent: #71b7ff;
+    --borderColor-default: #7d8590;
+    --borderColor-muted: #7d8590;
+  }
+  body.mdv-empty .mdv-placeholder { color: #b7bdc8; }
+}
+
+/* Paper: printing and PDF export. The app lays out a page of its own with this
+   media type (PaperPage.swift), always in light colours, and sets
+   --mdv-page-height to the space for one page. WebKit prints 1.25 CSS pixels
+   per point, so 14px text is 11 points high. */
+@media print {
+  html,
+  body {
+    background-color: #ffffff;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .markdown-body {
+    max-width: none;
+    padding: 0;
+    font-size: 14px;
+    orphans: 3;
+    widows: 3;
+  }
+
+  .markdown-body > :first-child {
+    margin-top: 0 !important;
+  }
+
+  /* Nothing on paper can be clicked. The credits of a map stay. */
+  .mdv-target,
+  .markdown-body .zeroclipboard-container,
+  .markdown-body .mdv-video-load,
+  .markdown-body .mdv-diagram-controls,
+  .markdown-body .leaflet-control-zoom,
+  .markdown-body audio,
+  body.mdv-stopped > :not(.markdown-body),
+  body.mdv-empty .mdv-placeholder {
+    display: none !important;
+  }
+
+  .markdown-body .mdv-video {
+    padding: 0;
+    border: 0;
+  }
+
+  /* It has the heading's id. Without a box, links in the PDF would not find it. */
+  .markdown-body .anchor {
+    visibility: hidden;
+  }
+
+  /* Long lines wrap: nobody can scroll to their end. */
+  .markdown-body pre,
+  .markdown-body .highlight pre {
+    overflow: visible;
+    min-height: 0 !important;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  .markdown-body pre > code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* paper.js shrinks a table that is still too wide. The header row repeats. */
+  .markdown-body table {
+    display: table;
+    width: auto;
+    max-width: none;
+    overflow: visible;
+  }
+
+  .markdown-body table.mdv-table-breaks {
+    --mdv-table-gap: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Not with zoom: WebKit makes no text smaller than 9 pixels with it. */
+  .markdown-body table.mdv-table-fit {
+    font-size: calc(var(--mdv-table-size) * 1em);
+  }
+
+  .markdown-body table.mdv-table-fit :is(th, td) {
+    padding: calc(var(--mdv-table-size) * 6px) calc(var(--mdv-table-size) * var(--mdv-table-gap, 13px));
+  }
+
+  .markdown-body table.mdv-table-fit img {
+    zoom: var(--mdv-table-size);
+  }
+
+  .markdown-body thead {
+    display: table-header-group;
+  }
+
+  .markdown-body tr,
+  .markdown-body img,
+  .markdown-body .mdv-diagram-viewport,
+  .markdown-body .mdv-map,
+  .markdown-body .mdv-stl,
+  .markdown-body .mdv-math-display,
+  .markdown-body .markdown-alert-title,
+  .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+    break-inside: avoid;
+  }
+
+  /* A heading stays with what follows. WebKit ignores break-after: avoid, so
+     the heading also claims the space of a few lines below it. */
+  .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+
+  .markdown-body :is(h1, h2, h3, h4, h5, h6)::after {
+    content: "";
+    display: block;
+    height: 72px;
+    margin-bottom: -72px;
+  }
+
+  /* Nothing is taller than one page, which would cut it in two, or wider,
+     which would make everything smaller. */
+  .markdown-body img:not(.leaflet-tile),
+  .markdown-body video {
+    max-width: 100%;
+    max-height: calc(var(--mdv-page-height, 900px) * 0.95);
+    object-fit: contain;
+  }
+
+  .markdown-body .mdv-diagram-viewport {
+    min-height: 0;
+  }
+
+  .markdown-body .mdv-mermaid-diagram > svg {
+    max-height: calc(var(--mdv-page-height, 900px) * 0.95) !important;
+  }
+
+  /* Empty links over those of a diagram, see coverDiagramLinks in paper.js.
+     The diagram's transform makes it the frame for their place. */
+  .markdown-body .mdv-link-cover {
+    position: absolute;
+  }
+
+  .markdown-body .mdv-map,
+  .markdown-body .mdv-stl {
+    box-sizing: border-box;
+    max-width: 100%;
+    margin: 0 auto;
+  }
+
+  /* This blend mode does not exist in a PDF. */
+  .markdown-body .leaflet-container img.leaflet-tile {
+    mix-blend-mode: normal;
+  }
+
+  .markdown-body .mdv-stl img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  /* A long formula gets smaller. */
+  .markdown-body .mdv-math-display {
+    overflow: hidden;
+  }
+
+  .markdown-body .mdv-math mjx-container > svg {
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* A link that would lead nowhere on paper keeps its colour. */
+  .markdown-body a.mdv-paper-link {
+    color: var(--fgColor-accent);
+    text-decoration: underline;
+  }
 }

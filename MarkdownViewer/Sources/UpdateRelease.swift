@@ -30,12 +30,17 @@ nonisolated struct GitHubRelease: Decodable, Sendable {
     let prerelease: Bool
     let assets: [Asset]
 
+    private var prefix: String { prerelease ? "dev-" : "v" }
+
+    /// The version, if this channel offers it.
+    func version(for channel: UpdateChannel) -> AppVersion? {
+        guard !draft, channel == .development || !prerelease, tag_name.hasPrefix(prefix) else { return nil }
+        return AppVersion(String(tag_name.dropFirst(prefix.count)))
+    }
+
     func candidate(repository: String, channel: UpdateChannel, assetBase: URL? = nil) -> UpdateRelease? {
-        guard !draft, channel == .development || !prerelease else { return nil }
-        let prefix = prerelease ? "dev-" : "v"
-        guard tag_name.hasPrefix(prefix) else { return nil }
+        guard version(for: channel) != nil else { return nil }
         let version = String(tag_name.dropFirst(prefix.count))
-        guard AppVersion(version) != nil else { return nil }
         let expectedBase = (assetBase ?? URL(string: "https://github.com")!)
             .appending(path: repository).appending(path: "releases/download").appending(path: tag_name)
         func asset(_ name: String) -> URL? {
@@ -46,7 +51,13 @@ nonisolated struct GitHubRelease: Decodable, Sendable {
         let archiveName = "MarkdownViewer-\(version)-\(prerelease ? "development" : "stable").zip"
         guard let feed = asset("appcast.xml"), asset(archiveName) != nil else { return nil }
         return UpdateRelease(version: version, channel: prerelease ? .development : .stable,
-                             notes: body ?? "", feedURL: feed)
+                             notes: changes, feedURL: feed)
+    }
+
+    /// The notes up to where scripts/release-notes.py explains the download.
+    private var changes: String {
+        let text = body ?? ""
+        return text[..<(text.range(of: "New installation: ")?.lowerBound ?? text.endIndex)].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

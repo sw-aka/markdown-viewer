@@ -181,6 +181,8 @@ enum MarkdownHighlighter {
         return blocks
     }
 
+    private static func isSpace(_ character: unichar) -> Bool { character == 0x20 || character == 0x09 }
+
     /// From a line that starts with ``` or ~~~ to the next line with only that.
     private static func codeBlocks(in text: NSString) -> [NSRange] {
         var blocks: [NSRange] = []
@@ -190,7 +192,8 @@ enum MarkdownHighlighter {
             var next = 0, lineEnd = 0
             text.getLineStart(nil, end: &next, contentsEnd: &lineEnd, for: NSRange(location: lineStart, length: 0))
             var index = lineStart
-            func skipSpace() { while index < lineEnd, text.character(at: index) == 0x20 || text.character(at: index) == 0x09 { index += 1 } }
+            // Not `||` with the text on its right: Xcode 26 takes that for a data race.
+            func skipSpace() { while index < lineEnd, isSpace(text.character(at: index)) { index += 1 } }
             skipSpace()
             if index + 3 <= lineEnd {
                 let marker = text.character(at: index)

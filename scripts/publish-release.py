@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import subprocess
+import time
 
 root = pathlib.Path('build/release')
 meta = json.loads((root / 'release.json').read_text())
@@ -38,8 +39,24 @@ args = ['gh', 'release', 'create', meta['tag'], *map(str, assets),
 args += ['--prerelease', '--latest=false'] if meta['channel'] == 'development' else ['--latest']
 # Never overwrite an existing release or mutate an old signed download.
 subprocess.run(args, check=True)
-if meta['channel'] == 'stable':
-    # Another release may have been approved at the same moment.
+
+
+def keep_newest_latest():
+    """Another release may have been approved at the same moment: the newest one stays the latest."""
     newest = max([meta['version'], *published(meta['repository'], 'stable')], key=number)
     if newest != meta['version']:
         subprocess.run(['gh', 'release', 'edit', f'v{newest}', '--repo', meta['repository'], '--latest'], check=True)
+
+
+if meta['channel'] == 'stable':
+    # Giving up here would leave the download link on an older version, so try again first.
+    for pause in (5, 20, 60, None):
+        try:
+            keep_newest_latest()
+            break
+        except subprocess.CalledProcessError as error:
+            print(error.stderr or error)
+            if pause is None:
+                raise SystemExit(f'{meta["version"]} is published, but the newest release could not be marked as the latest. '
+                                 'Check which release GitHub shows as Latest and correct it there.')
+            time.sleep(pause * float(os.environ.get('RETRY_PAUSE', 1)))

@@ -13,17 +13,28 @@ const mod = (p) => join(root, 'node_modules', p);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'vendor', 'mathjax'), { recursive: true });
 
-const bundle = await build({
-  entryPoints: [join(root, 'src', 'main.js')],
-  bundle: true,
-  minify: true,
-  format: 'iife',
-  target: 'safari18',
-  outfile: join(out, 'renderer.js'),
-  legalComments: 'none',
-  logLevel: 'warning',
-  metafile: true,
-});
+// Bundles one entry point and returns the paths of everything in it.
+async function bundle(entry, outfile, globalName) {
+  const { metafile } = await build({
+    entryPoints: [join(root, 'src', entry)],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    globalName,
+    target: 'safari18',
+    outfile: join(out, outfile),
+    legalComments: 'none',
+    logLevel: 'warning',
+    metafile: true,
+  });
+  return Object.keys(metafile.inputs);
+}
+const inputs = [
+  ...await bundle('main.js', 'renderer.js'),
+  // Loaded by main.js when a document has a map or a 3D model.
+  ...await bundle('enrich/map.js', 'vendor/map.js', 'mdvMap'),
+  ...await bundle('enrich/stl.js', 'vendor/stl.js', 'mdvSTL'),
+];
 
 const read = (p) => readFileSync(p, 'utf8');
 const css = [
@@ -54,10 +65,10 @@ const outsideNpm = [
   'speech-rule-engine@4.0.6', 'mj-context-menu@0.6.1', 'mhchemparser@4.1.1', 'octicons@19.44.0',
   `Sparkle@${read(join(root, '..', 'scripts', 'bootstrap-sparkle.sh')).match(/^version=(.+)$/m)[1]}`,
 ];
-const nested = Object.keys(bundle.metafile.inputs).filter((path) => path.split('node_modules/').length > 2);
+const nested = inputs.filter((path) => path.split('node_modules/').length > 2);
 if (nested.length) throw new Error(`Name the version of these nested packages: ${nested.join(', ')}`);
 const bundled = new Set([
-  ...[...new Set(Object.keys(bundle.metafile.inputs).map(packageName).filter(Boolean)),
+  ...[...new Set(inputs.map(packageName).filter(Boolean)),
     'github-markdown-css', 'mermaid', '@mermaid-js/parser', 'mathjax'].map((name) => `${name}@${installed(name)}`),
   // Its parser is prebuilt as well, and names its packages in comments.
   ...[...mermaidMap.sources, ...mermaidMap.sourcesContent.map((text) => text ?? '')].flatMap((text) => (
